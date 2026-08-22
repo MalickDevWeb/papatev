@@ -1,4 +1,4 @@
-export { default } from "../../legacy-api/index";
+export { default } from "../../backend/index";
 
 export const config = {
 	api: {

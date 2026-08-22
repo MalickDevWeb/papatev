@@ -1,5 +1,5 @@
 import "dotenv/config";
-import app from "./legacy-api/index.ts";
+import app from "./backend/index.ts";
 
 const port = Number(process.env.API_PORT || 3001);
 
