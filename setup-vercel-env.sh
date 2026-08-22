@@ -66,17 +66,17 @@ vercel env add NODE_ENV --production <<< "production" 2>/dev/null || true
 echo "✅ NODE_ENV configurée"
 echo ""
 
-# ===== ÉTAPE 4: Optionnel - GOOGLE_GENAI_KEY =====
-echo "🔑 Étape 4/4 - Configuration GOOGLE_GENAI_KEY (optionnel)"
-read -p "Avez-vous une clé Google GenAI? (y/N): " HAS_GOOGLE_KEY
+# ===== ÉTAPE 4: Optionnel - GEMINI_API_KEY =====
+echo "🔑 Étape 4/4 - Configuration GEMINI_API_KEY (optionnel)"
+read -p "Avez-vous une clé Google Gemini? (y/N): " HAS_GEMINI_KEY
 
-if [ "$HAS_GOOGLE_KEY" = "y" ] || [ "$HAS_GOOGLE_KEY" = "Y" ]; then
-    read -p "Entrez votre GOOGLE_GENAI_KEY: " GOOGLE_GENAI_KEY
-    echo "   Ajout de GOOGLE_GENAI_KEY à Vercel..."
-    vercel env add GOOGLE_GENAI_KEY --production <<< "$GOOGLE_GENAI_KEY" 2>/dev/null || true
-    echo "✅ GOOGLE_GENAI_KEY configurée"
+if [ "$HAS_GEMINI_KEY" = "y" ] || [ "$HAS_GEMINI_KEY" = "Y" ]; then
+    read -p "Entrez votre GEMINI_API_KEY: " GEMINI_API_KEY
+    echo "   Ajout de GEMINI_API_KEY à Vercel..."
+    vercel env add GEMINI_API_KEY --production <<< "$GEMINI_API_KEY" 2>/dev/null || true
+    echo "✅ GEMINI_API_KEY configurée"
 else
-    echo "⏭️  GOOGLE_GENAI_KEY skipped"
+    echo "⏭️  GEMINI_API_KEY ignorée"
 fi
 
 echo ""
@@ -89,7 +89,7 @@ echo "   • DATABASE_URL ✅"
 echo "   • JWT_SECRET ✅"
 echo "   • NODE_ENV ✅"
 if [ "$HAS_GOOGLE_KEY" = "y" ] || [ "$HAS_GOOGLE_KEY" = "Y" ]; then
-    echo "   • GOOGLE_GENAI_KEY ✅"
+    echo "   • GEMINI_API_KEY ✅"
 fi
 echo ""
 echo "🚀 PROCHAINE ÉTAPE: Redéployer"

@@ -45,21 +45,11 @@ export const AdminPinResetConsole: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
-  const [resetLogs, setResetLogs] = useState<ResetLog[]>(() => {
-    try {
-      const stored = localStorage.getItem("sat_admin_pin_reset_logs");
-      return stored ? JSON.parse(stored) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [resetLogs, setResetLogs] = useState<ResetLog[]>([]);
 
   const saveLog = (log: ResetLog) => {
     const next = [log, ...resetLogs.slice(0, 19)];
     setResetLogs(next);
-    try {
-      localStorage.setItem("sat_admin_pin_reset_logs", JSON.stringify(next));
-    } catch {}
   };
 
   const handleGenerateAndReset = async (forcedPin?: string) => {

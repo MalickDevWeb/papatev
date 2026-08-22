@@ -53,6 +53,17 @@ export const MobileBottomNavbar: React.FC<MobileBottomNavbarProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (!isServicesDrawerOpen) return;
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setIsServicesDrawerOpen(false);
+    };
+
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [isServicesDrawerOpen]);
+
   const cartCount = store.cart.reduce((sum, item) => sum + item.quantity, 0);
 
   const mainNavItems = [
@@ -108,6 +119,7 @@ export const MobileBottomNavbar: React.FC<MobileBottomNavbarProps> = ({
                     setIsServicesDrawerOpen(false);
                     setActiveTab(item.id);
                   }}
+                  aria-current={isActive ? "page" : undefined}
                   className="relative -top-3 flex flex-col items-center justify-center transition-all active:scale-95 cursor-pointer group"
                 >
                   <div
@@ -138,6 +150,7 @@ export const MobileBottomNavbar: React.FC<MobileBottomNavbarProps> = ({
                   setIsServicesDrawerOpen(false);
                   setActiveTab(item.id);
                 }}
+                aria-current={isActive ? "page" : undefined}
                 className={`relative flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition-all active:scale-90 cursor-pointer ${
                   isActive
                     ? "text-amber-400 font-bold"
@@ -172,6 +185,8 @@ export const MobileBottomNavbar: React.FC<MobileBottomNavbarProps> = ({
           {/* 5th Hub Item: Services / Menu Action Sheet */}
           <button
             onClick={() => setIsServicesDrawerOpen(!isServicesDrawerOpen)}
+            aria-expanded={isServicesDrawerOpen}
+            aria-controls="mobile-services-sheet"
             className={`relative flex flex-col items-center justify-center py-1.5 px-1 rounded-xl transition-all active:scale-90 cursor-pointer ${
               isServicesDrawerOpen || isCurrentServiceActive
                 ? "text-amber-400 font-bold"
@@ -207,7 +222,13 @@ export const MobileBottomNavbar: React.FC<MobileBottomNavbarProps> = ({
             onClick={() => setIsServicesDrawerOpen(false)}
           />
 
-          <div className="relative w-full max-h-[85vh] bg-slate-900 border-t border-slate-800 rounded-t-3xl shadow-2xl p-5 pb-8 space-y-4 overflow-y-auto z-10 animate-in slide-in-from-bottom duration-300">
+          <div
+            id="mobile-services-sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="mobile-services-title"
+            className="relative w-full max-h-[85vh] bg-slate-900 border-t border-slate-800 rounded-t-3xl shadow-2xl p-5 pb-8 space-y-4 overflow-y-auto z-10 animate-in slide-in-from-bottom duration-300"
+          >
             {/* Sheet Handle */}
             <div className="flex items-center justify-between pb-2 border-b border-slate-800">
               <div className="flex items-center gap-2">
@@ -215,13 +236,14 @@ export const MobileBottomNavbar: React.FC<MobileBottomNavbarProps> = ({
                   <LayoutGrid className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-white">Hub des Services & Espaces</h3>
+                  <h3 id="mobile-services-title" className="text-sm font-bold text-white">Hub des Services & Espaces</h3>
                   <p className="text-[10px] text-slate-400">Tous les pôles technologiques SEN AURA TECH</p>
                 </div>
               </div>
 
               <button
                 onClick={() => setIsServicesDrawerOpen(false)}
+                aria-label="Fermer le menu des services"
                 className="p-2 rounded-full bg-slate-800 text-slate-400 hover:text-white cursor-pointer active:scale-95"
               >
                 <X className="w-4 h-4" />
@@ -282,6 +304,7 @@ export const MobileBottomNavbar: React.FC<MobileBottomNavbarProps> = ({
                           setActiveTab(svc.id);
                           setIsServicesDrawerOpen(false);
                         }}
+                        aria-current={isSelected ? "page" : undefined}
                         className={`w-full p-3 rounded-2xl border text-left flex items-center justify-between gap-3 transition-all cursor-pointer ${
                           isSelected
                             ? "bg-amber-500/10 border-amber-500/50 shadow-md"

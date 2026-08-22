@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { savePartnerApplicationToFirestore } from "../../lib/firestore-service";
 import { useSystemConfig } from "../../config/system-config";
+import { authFetch } from "../../lib/authFetch";
 import {
   Users,
   Award,
@@ -564,7 +564,7 @@ export const PartnersEcosystemView: React.FC<PartnersEcosystemViewProps> = ({
                 <a
                   key={idx}
                   href={grp.link}
-                  target="_blank"
+                  target="_blank" rel="noopener noreferrer"
                   rel="noopener noreferrer"
                   className="p-4 rounded-2xl bg-slate-900 border border-slate-800 hover:border-emerald-500/50 transition-all flex items-center justify-between group"
                 >
@@ -682,14 +682,20 @@ export const PartnersEcosystemView: React.FC<PartnersEcosystemViewProps> = ({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    savePartnerApplicationToFirestore({
-                      fullName: partnerForm.fullName,
+                    void authFetch("/api/partners/apply", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                      name: partnerForm.fullName,
                       email: `${partnerForm.fullName.toLowerCase().replace(/\s+/g, ".")}@partner.sn`,
                       phone: partnerForm.phone,
-                      profileType: partnerForm.partnerType,
-                      city: partnerForm.city
-                    });
-                    setRegisteredSuccess(true);
+                      domain: partnerForm.partnerType,
+                      city: partnerForm.city,
+                      motivation: partnerForm.experience,
+                      }),
+                    }).then((response) => {
+                      if (response.ok) setRegisteredSuccess(true);
+                    }).catch(() => {});
                   }}
                   className="space-y-4"
                 >

@@ -2,6 +2,21 @@ import jsPDF from "jspdf";
 import html2canvas from "html2canvas";
 import { toPng } from "html-to-image";
 import { detectDocumentContext, DocumentContextType } from "./invoiceContext";
+import { uploadToCloudinary } from "./cloudinary";
+import { authFetch } from "./authFetch";
+import { numberToFrenchWords } from "./numberToFrenchWords";
+export { numberToFrenchWords };
+
+async function archivePdfBlob(blob: Blob, folder: string, documentType: "certificate" | "invoice", documentId: string) {
+  const result = await uploadToCloudinary(blob, folder, "auto");
+  if (!result.success || !result.secure_url) throw new Error("Archivage Cloudinary du PDF impossible");
+  const response = await authFetch("/api/documents/archive", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ documentType, documentId, url: result.secure_url, publicId: result.public_id }),
+  });
+  if (!response.ok) throw new Error("Enregistrement de la référence PDF impossible");
+}
 
 const tempCanvas = typeof document !== "undefined" ? document.createElement("canvas") : null;
 const tempCtx = tempCanvas ? tempCanvas.getContext("2d") : null;
@@ -310,12 +325,21 @@ export async function downloadElementAsPDF(
       id?: string;
       details?: string[];
     };
+    archive?: {
+      folder: string;
+      documentType: "certificate" | "invoice" | "quote";
+      documentId: string;
+    };
   }
 ): Promise<boolean> {
   const orientation = options?.orientation || "landscape";
   const format = options?.format || "a4";
   const pdfWidth = orientation === "landscape" ? 297 : 210;
   const pdfHeight = orientation === "landscape" ? 210 : 297;
+  const archivePdf = async (pdf: jsPDF) => {
+    if (!options?.archive) return;
+    await archivePdfBlob(pdf.output("blob"), options.archive.folder, options.archive.documentType === "quote" ? "invoice" : options.archive.documentType, options.archive.documentId);
+  };
 
   // 1. Primary Strategy: html-to-image (Native SVG foreignObject rendering - 100% Tailwind v4 & oklch compatible)
   try {
@@ -351,6 +375,7 @@ export async function downloadElementAsPDF(
       heightLeft -= pdfHeight;
     }
 
+    await archivePdf(pdf);
     pdf.save(fileName.endsWith(".pdf") ? fileName : `${fileName}.pdf`);
     return true;
   } catch {
@@ -395,6 +420,7 @@ export async function downloadElementAsPDF(
         heightLeft -= pdfHeight;
       }
 
+      await archivePdf(pdf);
       pdf.save(fileName.endsWith(".pdf") ? fileName : `${fileName}.pdf`);
       return true;
     } catch {
@@ -465,6 +491,7 @@ export async function downloadElementAsPDF(
         pdf.setTextColor(100, 116, 139);
         pdf.text("SEN AURA TECH S.A.R.L. • Dakar, Sénégal • www.senauratech.com", 15, 190);
 
+        await archivePdf(pdf);
         pdf.save(fileName.endsWith(".pdf") ? fileName : `${fileName}.pdf`);
         return true;
       } catch (fallbackErr) {
@@ -735,78 +762,6 @@ export function getSenAuraLogoBase64(size = 320): string {
   }
 }
 
-/**
- * Converts a number into formal French text representation (e.g. 1500000 -> "un million cinq cent mille francs CFA.")
- */
-export function numberToFrenchWords(num: number): string {
-  if (isNaN(num) || num <= 0) return "zéro franc CFA.";
-
-  const units = ["", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf"];
-  const teens = ["dix", "onze", "douze", "treize", "quatorze", "quinze", "seize", "dix-sept", "dix-huit", "dix-neuf"];
-  const tens = ["", "dix", "vingt", "trente", "quarante", "cinquante", "soixante", "soixante-dix", "quatre-vingt", "quatre-vingt-dix"];
-
-  function convertBelowThousand(n: number): string {
-    let res = "";
-    const h = Math.floor(n / 100);
-    const r = n % 100;
-
-    if (h > 0) {
-      if (h === 1) res += "cent";
-      else res += units[h] + " cent";
-      if (r === 0 && h > 1) res += "s";
-    }
-
-    if (r > 0) {
-      if (res.length > 0) res += " ";
-      if (r < 10) {
-        res += units[r];
-      } else if (r < 20) {
-        res += teens[r - 10];
-      } else {
-        const t = Math.floor(r / 10);
-        const u = r % 10;
-        if (t === 7) {
-          res += "soixante-" + (u === 1 ? "et-onze" : teens[u]);
-        } else if (t === 9) {
-          res += "quatre-vingt-" + teens[u];
-        } else {
-          if (u === 1 && t !== 8) {
-            res += tens[t] + "-et-un";
-          } else if (u > 0) {
-            res += tens[t] + "-" + units[u];
-          } else {
-            res += tens[t] + (t === 8 ? "s" : "");
-          }
-        }
-      }
-    }
-    return res;
-  }
-
-  let amount = Math.floor(num);
-  let parts: string[] = [];
-
-  const millions = Math.floor(amount / 1000000);
-  amount %= 1000000;
-  if (millions > 0) {
-    if (millions === 1) parts.push("un million");
-    else parts.push(convertBelowThousand(millions) + " millions");
-  }
-
-  const thousands = Math.floor(amount / 1000);
-  amount %= 1000;
-  if (thousands > 0) {
-    if (thousands === 1) parts.push("mille");
-    else parts.push(convertBelowThousand(thousands) + " mille");
-  }
-
-  if (amount > 0) {
-    parts.push(convertBelowThousand(amount));
-  }
-
-  return parts.join(" ") + " francs CFA.";
-}
-
 export interface PDFInvoiceItem {
   description: string;
   quantity?: number;
@@ -850,7 +805,7 @@ export interface PDFInvoiceData {
 /**
  * Generates and downloads an official vector PDF invoice/receipt/devis matching context and SEN AURA TECH branding
  */
-export function exportInvoicePDF(invoice: PDFInvoiceData, fileName?: string) {
+export async function exportInvoicePDF(invoice: PDFInvoiceData, fileName?: string) {
   try {
     const pdf = new jsPDF({
       orientation: "portrait",
@@ -1193,6 +1148,7 @@ export function exportInvoicePDF(invoice: PDFInvoiceData, fileName?: string) {
     addFooter(pageNum);
 
     const safeName = outputFileName.endsWith(".pdf") ? outputFileName : `${outputFileName}.pdf`;
+    await archivePdfBlob(pdf.output("blob"), "sen_aura_invoices", "invoice", invoice.invoiceNumber || "invoice");
     pdf.save(safeName);
     return true;
   } catch (err) {

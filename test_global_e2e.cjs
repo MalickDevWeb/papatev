@@ -1,8 +1,9 @@
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-const BASE = 'http://localhost:3000';
+const BASE = process.env.TEST_BASE || 'http://127.0.0.1:3000';
 const REPORT_PATH = path.join(__dirname, 'test-report.html');
 
 function req(method, pathUrl, body = null, headers = {}) {
@@ -16,7 +17,8 @@ function req(method, pathUrl, body = null, headers = {}) {
       headers: { 'Content-Type': 'application/json', ...headers }
     };
     const start = Date.now();
-    const r = http.request(options, (res) => {
+    const transport = url.protocol === 'https:' ? https : http;
+    const r = transport.request(options, (res) => {
       let data = '';
       res.on('data', c => data += c);
       res.on('end', () => {

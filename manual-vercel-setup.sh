@@ -154,7 +154,7 @@ echo ""
 echo "   NODE_ENV"
 echo "   └─ Valeur: production"
 echo ""
-echo "   GOOGLE_GENAI_KEY (optionnel)"
+echo "   GEMINI_API_KEY (optionnel)"
 echo "   └─ Valeur: [Votre clé API Google Generative AI]"
 echo ""
 

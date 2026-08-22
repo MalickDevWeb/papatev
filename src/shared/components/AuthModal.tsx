@@ -23,7 +23,6 @@ import confetti from "canvas-confetti";
 import { store } from "../../database/store";
 import { UserRole } from "../contracts/types";
 import { BRAND_CONFIG } from "../../config/constants";
-// import { AuthService } from "../../database/firebase";
 import { getWhatsAppLink, generateForgotPinRequestWhatsAppMsg } from "../utils/whatsappHelper";
 import { SecurityPinService } from "../../services/securityPinService";
 import {
@@ -127,7 +126,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
       const cleanEmail = email.trim();
 
       try {
-        // 1. Vérification préalable d'unicité (Code + LocalStorage + Firestore + Neon DB)
+        // 1. Vérification préalable d'unicité côté API Neon
         const uniqueness = await SecurityPinService.checkUniqueness({
           phone: cleanPhone,
           email: cleanEmail || undefined,
@@ -164,7 +163,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
               pin,
               account.proStatus,
               account.trialExpiresAt,
-              account.proApproved
+              account.proApproved,
+              account.id
             );
 
             setIsSubmitting(false);
@@ -204,7 +204,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           return;
         }
 
-        // Firebase sync (REMOVED)
         // const formattedEmail = cleanEmail || `${cleanPhone}@senauratech.sn`;
         // const defaultPassword = `PIN-${pin}-${cleanPhone}`;
         // AuthService.signUp(formattedEmail, defaultPassword, cleanName, phone, selectedRole, region).catch(() => null);
@@ -224,7 +223,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           pin,
           regRes.account?.proStatus,
           regRes.account?.trialExpiresAt,
-          regRes.account?.proApproved
+          regRes.account?.proApproved,
+          regRes.account?.id
         );
 
         setIsSubmitting(false);
@@ -270,11 +270,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
             setIsRegisterMode(true);
             setError("Numéro non enregistré. Veuillez définir votre Code PIN personnel pour créer votre compte.");
           } else {
-            const pinError = authRes.error?.toLowerCase().includes("pin") || authRes.error?.toLowerCase().includes("code")
-              ? "Ce numéro est déjà enregistré. Le code PIN saisi est incorrect."
-              : authRes.error;
-            setFieldErrors({ pin: pinError || "Code PIN incorrect." });
-            setError(pinError || "Code PIN incorrect.");
+            const loginError = authRes.error || "Numéro ou code PIN incorrect.";
+            setFieldErrors({ pin: loginError });
+            setError(loginError);
           }
           setIsSubmitting(false);
           return;
@@ -299,7 +297,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, onSuccess
           pin,
           account.proStatus,
           account.trialExpiresAt,
-          account.proApproved
+          account.proApproved,
+          account.id
         );
 
         setIsSubmitting(false);

@@ -43,6 +43,7 @@ if vercel whoami &> /dev/null; then
     echo "$ENVS" | grep -q "DATABASE_URL" && echo "   ✅ DATABASE_URL" || echo "   ❌ DATABASE_URL"
     echo "$ENVS" | grep -q "JWT_SECRET" && echo "   ✅ JWT_SECRET" || echo "   ❌ JWT_SECRET"
     echo "$ENVS" | grep -q "NODE_ENV" && echo "   ✅ NODE_ENV" || echo "   ❌ NODE_ENV"
+    echo "$ENVS" | grep -q "GEMINI_API_KEY" && echo "   ✅ GEMINI_API_KEY" || echo "   ⚠️  GEMINI_API_KEY (optionnel)"
 else
     echo "   ⚠️  Impossible de vérifier (vous devez être connecté)"
 fi

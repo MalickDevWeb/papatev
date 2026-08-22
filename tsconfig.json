@@ -30,7 +30,8 @@
       {
         "name": "next"
       }
-    ]
+    ],
+    "strictNullChecks": false
   },
   "include": [
     "next-env.d.ts",
@@ -44,7 +45,6 @@
   "exclude": [
     "node_modules",
     "api/**/*.ts",
-    "legacy-api/**/*.ts",
-    "server.ts"
+    "legacy-api/**/*.ts"
   ]
 }

@@ -220,7 +220,7 @@ export const ShowcaseSettingsSection: React.FC<ShowcaseSettingsSectionProps> = (
       title: "",
       category: "Tech & IA",
       priceFCFA: 100000,
-      thumbnail: "https://images.unsplash.com/photo-1677442136019-21780efad99a?w=800&auto=format&fit=crop&q=80",
+      thumbnail: "https://res.cloudinary.com/senauratech/image/upload/v1720000000/sen_aura_tech/course_gemini_ai_masterclass.png",
       durationHours: 25,
       rating: 5.0,
     });

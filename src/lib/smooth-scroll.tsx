@@ -73,12 +73,23 @@ export const SmoothScrollProvider: React.FC<{ children: React.ReactNode }> = ({ 
     (window as any).__lenis = lenis;
 
     // High performance RAF loop
-    let rafId: number;
+    let rafId: number | null = null;
     function raf(time: number) {
+      if (document.visibilityState !== "visible") {
+        rafId = null;
+        return;
+      }
       lenis.raf(time);
       rafId = requestAnimationFrame(raf);
     }
     rafId = requestAnimationFrame(raf);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible" && rafId === null) {
+        rafId = requestAnimationFrame(raf);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
 
     // Global scroll helper
     (window as any).__scrollToTop = () => {
@@ -86,7 +97,8 @@ export const SmoothScrollProvider: React.FC<{ children: React.ReactNode }> = ({ 
     };
 
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       lenis.destroy();
       lenisRef.current = null;
       delete (window as any).__lenis;

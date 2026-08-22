@@ -1,115 +1,57 @@
 import express from "express";
 import crypto from "crypto";
 import { z } from "zod";
+import { neonDbService } from "../backend/core/neon-client.ts";
+import { hashPassword, requireAdmin, requireAuth, signJwt, verifyJwt, verifyPassword } from "../backend/core/auth.ts";
+import { validateBody } from "../backend/core/validation.ts";
+import { MEDIA_FOLDERS, MEDIA_LIMITS, MEDIA_MIME_TYPES } from "../backend/modules/media/media-config.ts";
+import { getAiClient } from "../backend/modules/ai/gemini-client.ts";
+import { runtimeState as inMemoryData } from "../backend/core/runtime-state.ts";
+import { healthRouter } from "../backend/modules/health/health-routes.ts";
+import { authRouter } from "../backend/modules/auth/auth-routes.ts";
+import { clientRouter } from "../backend/modules/client/client-routes.ts";
+import { aiRouter } from "../backend/modules/ai/ai-routes.ts";
+import { catalogRouter } from "../backend/modules/catalog/catalog-routes.ts";
+import { ordersRouter } from "../backend/modules/orders/orders-routes.ts";
+import { marketplaceRouter } from "../backend/modules/marketplace/marketplace-routes.ts";
+import { searchRouter } from "../backend/modules/search/search-routes.ts";
+import { proPortfolioRouter } from "../backend/modules/pro/pro-portfolio-routes.ts";
+import { proRouter } from "../backend/modules/pro/pro-routes.ts";
+import { vendorRouter } from "../backend/modules/vendor/vendor-routes.ts";
+import { ambassadorRouter } from "../backend/modules/ambassador/ambassador-routes.ts";
+import { partnersRouter } from "../backend/modules/partners/partners-routes.ts";
+import { invoiceRouter } from "../backend/modules/invoices/invoice-routes.ts";
+import { communityRouter } from "../backend/modules/community/community-routes.ts";
+import { mediaRouter } from "../backend/modules/media/media-routes.ts";
+import { communicationRouter } from "../backend/modules/communications/communication-routes.ts";
+import { profileRouter } from "../backend/modules/profiles/profile-routes.ts";
+import { databaseRouter } from "../backend/modules/database/database-routes.ts";
+import { quoteRouter } from "../backend/modules/quotes/quote-routes.ts";
 
-const neonDbService: any = new Proxy({}, {
-  get: (_target, property: string) => (...args: any[]) =>
-    import("../src/db/neon-service.ts").then(({ neonDbService: service }) => {
-      const method = service[property as keyof typeof service];
-      if (typeof method !== "function") {
-        throw new Error(`Neon service method not found: ${property}`);
-      }
-      return method.apply(service, args);
-    }),
-});
+function parseMediaDataUri(file: unknown) {
+  if (typeof file !== "string") return null;
+  const match = file.match(/^data:([^;,]+);base64,([a-zA-Z0-9+/=]+)$/);
+  if (!match) return null;
 
-const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-in-production";
-const JWT_EXPIRY = "7d";
-
-function signJwt(payload: Record<string, any>) {
-  const header = { alg: "HS256", typ: "JWT" };
-  const now = Math.floor(Date.now() / 1000);
-  const body = { ...payload, iat: now, exp: now + 7 * 24 * 60 * 60 };
-
-  const headerB64 = Buffer.from(JSON.stringify(header)).toString("base64url");
-  const bodyB64 = Buffer.from(JSON.stringify(body)).toString("base64url");
-  const signature = crypto.createHmac("sha256", JWT_SECRET).update(`${headerB64}.${bodyB64}`).digest("base64url");
-
-  return `${headerB64}.${bodyB64}.${signature}`;
+  const mimeType = match[1].toLowerCase();
+  const data = match[2];
+  const bytes = Math.floor((data.length * 3) / 4) - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
+  return { mimeType, data, bytes };
 }
 
-function verifyJwt(token: string) {
-  try {
-    const [headerB64, bodyB64, signature] = token.split(".");
-    if (!headerB64 || !bodyB64 || !signature) return null;
-
-    const expected = crypto.createHmac("sha256", JWT_SECRET).update(`${headerB64}.${bodyB64}`).digest("base64url");
-    if (signature !== expected) return null;
-
-    const payload = JSON.parse(Buffer.from(bodyB64, "base64url").toString());
-    if (payload.exp && Date.now() / 1000 > payload.exp) return null;
-
-    return payload;
-  } catch {
-    return null;
-  }
-}
-
-async function hashPassword(password: string) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  return new Promise<string>((resolve, reject) => {
-    crypto.scrypt(password, salt, 64, { N: 16384, r: 8, p: 1 }, (err, derivedKey) => {
-      if (err) reject(err);
-      else resolve(`${salt}:${derivedKey.toString("hex")}`);
-    });
-  });
-}
-
-async function verifyPassword(password: string, hash: string) {
-  if (!hash || !hash.includes(":")) return false;
-  const [salt, storedKey] = hash.split(":");
-  return new Promise<boolean>((resolve) => {
-    crypto.scrypt(password, salt, 64, { N: 16384, r: 8, p: 1 }, (err, derivedKey) => {
-      if (err) return resolve(false);
-      const key = derivedKey.toString("hex");
-      const isMatch = key.length === storedKey.length && crypto.timingSafeEqual(Buffer.from(key), Buffer.from(storedKey));
-      resolve(isMatch);
-    });
-  });
-}
-
-function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const authHeader = req.headers.authorization || "";
-  const token = authHeader.replace(/^Bearer\s+/i, "").trim();
-
-  if (!token) {
-    return res.status(401).json({ success: false, error: "Token d'accès manquant." });
-  }
-
-  const payload = verifyJwt(token);
-  if (!payload) {
-    return res.status(401).json({ success: false, error: "Token invalide ou expiré." });
-  }
-
-  (req as any).user = payload;
-  next();
-}
-
-function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
-  const user = (req as any).user;
-  if (!user || user.role !== "ADMIN") {
-    return res.status(403).json({ success: false, error: "Accès refusé. Rôle administrateur requis." });
-  }
-  next();
+function hasValidMediaSignature(mimeType: string, base64Data: string) {
+  const header = Buffer.from(base64Data.slice(0, 32), "base64");
+  if (mimeType === "application/pdf") return header.subarray(0, 5).toString() === "%PDF-";
+  if (mimeType === "image/jpeg") return header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+  if (mimeType === "image/png") return header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  if (mimeType === "image/gif") return header.subarray(0, 6).toString() === "GIF87a" || header.subarray(0, 6).toString() === "GIF89a";
+  if (mimeType === "video/mp4" || mimeType === "video/quicktime") return header.subarray(4, 8).toString() === "ftyp";
+  if (mimeType === "video/webm") return header.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]));
+  return false;
 }
 
 function withAdminAuth(handler: express.RequestHandler): express.RequestHandler[] {
   return [requireAuth, requireAdmin, handler];
-}
-
-function validateBody(schema: any) {
-  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const result = schema.safeParse(req.body);
-    if (!result.success) {
-      return res.status(400).json({
-        success: false,
-        error: "Données invalides",
-        issues: result.error.issues.map((i: any) => ({ path: i.path, message: i.message })),
-      });
-    }
-    req.body = result.data;
-    next();
-  };
 }
 
 const schemas = {
@@ -203,6 +145,32 @@ const schemas = {
     description: z.string().optional(),
     proposalText: z.string().optional(),
     proposalAmountFCFA: z.number().nonnegative().optional(),
+  }),
+  bookingCreate: z.object({
+    clientId: z.string().max(100).optional(),
+    clientName: z.string().min(2).max(255).optional(),
+    clientPhone: z.string().max(50).optional(),
+    proId: z.string().max(100).optional(),
+    proName: z.string().max(255).optional(),
+    proCategory: z.string().max(100).optional(),
+    service: z.string().max(255).optional(),
+    date: z.string().max(30).optional(),
+    time: z.string().max(30).optional(),
+    region: z.string().max(100).optional(),
+    address: z.string().max(255).optional(),
+    description: z.string().max(2000).optional(),
+    estimatedFCFA: z.number().nonnegative().optional(),
+    amountFCFA: z.number().nonnegative().optional(),
+  }),
+  orderCreate: z.object({
+    id: z.string().max(100).optional(),
+    userId: z.string().max(100).optional(),
+    userName: z.string().max(255).optional(),
+    items: z.array(z.any()).max(100).optional(),
+    totalFCFA: z.number().nonnegative(),
+    paymentMethod: z.string().max(50).optional(),
+    shippingAddress: z.string().max(255).optional(),
+    region: z.string().max(100).optional(),
   }),
   checkoutProcess: z.object({
     amount: z.number().positive("Montant invalide"),
@@ -337,14 +305,7 @@ const schemas = {
 
 const app = express();
 
-app.get("/api/health", (_req, res) => {
-  res.json({
-    success: true,
-    service: "sen-aura-tech-api",
-    databaseConfigured: Boolean(process.env.DATABASE_URL),
-    timestamp: new Date().toISOString(),
-  });
-});
+app.use(healthRouter);
 
 // Security headers
 app.use((req, res, next) => {
@@ -355,6 +316,11 @@ app.use((req, res, next) => {
   res.setHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
   if (process.env.NODE_ENV === "production") {
     res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  if (req.path.startsWith("/api")) {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    res.setHeader("Pragma", "no-cache");
+    res.setHeader("Expires", "0");
   }
   next();
 });
@@ -384,6 +350,7 @@ app.use((req, res, next) => {
 
 // Rate limiting (simple in-memory)
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
+let lastRateLimitCleanup = 0;
 app.use((req, res, next) => {
   if (!req.path.startsWith("/api")) return next();
   
@@ -391,6 +358,13 @@ app.use((req, res, next) => {
   const now = Date.now();
   const windowMs = 15 * 60 * 1000;
   const maxRequests = 100;
+
+  if (now - lastRateLimitCleanup > 60_000 || rateLimitMap.size > 10_000) {
+    for (const [entryKey, entryValue] of rateLimitMap) {
+      if (entryValue.resetAt <= now) rateLimitMap.delete(entryKey);
+    }
+    lastRateLimitCleanup = now;
+  }
 
   const entry = rateLimitMap.get(key);
   if (!entry || now > entry.resetAt) {
@@ -408,202 +382,29 @@ app.use((req, res, next) => {
 // Increase payload limits for base64 file uploads (Cloudinary, PDF, Images)
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
-
-// In-Memory storage cache for backend endpoints (synchronized with Firestore & Neon PostgreSQL)
-const inMemoryData: {
-  quotes: any[];
-  products: any[];
-  orders: any[];
-  courses: any[];
-  bookings: any[];
-  partners: any[];
-  providers: any[];
-  users: any[];
-  logs: any[];
-  trainerStudents: any[];
-  trainerAssignments: any[];
-  trainerPayouts: any[];
-  trainerCertificates: any[];
-  trainerSchedules: any[];
-  vendorProducts: any[];
-  vendorOrders: any[];
-  vendorPayouts: any[];
-  proProfile: any;
-  proMissions: any[];
-  proPayouts: any[];
-  partnerProjects: any[];
-  partnerPayouts: any[];
-  ambassadorApplications: any[];
-  ambassadorProspects: any[];
-  ambassadorCommissions: any[];
-  ambassadorPayouts: any[];
-} = {
-  quotes: [],
-  products: [],
-  orders: [],
-  courses: [],
-  bookings: [],
-  partners: [],
-  providers: [],
-  users: [],
-  logs: [
-    {
-      id: "LOG-001",
-      action: "INITIALISATION_API",
-      description: "Moteur Backend SEN AURA TECH initialisé avec succès",
-      user: "SYSTEM",
-      timestamp: new Date().toISOString(),
-    },
-  ],
-  trainerStudents: [],
-  trainerAssignments: [],
-  trainerPayouts: [],
-  trainerCertificates: [],
-  trainerSchedules: [],
-  vendorProducts: [],
-  vendorOrders: [],
-  vendorPayouts: [],
-  proProfile: {
-    fullName: "Technicien SEN AURA",
-    phone: "+221",
-    email: "",
-    profession: "Technicien Agréé & Installateur Expert",
-    bio: "Spécialiste en installation et maintenance.",
-    rating: 5.0,
-    reviewsCount: 0,
-    hourlyRateFCFA: 15000,
-    experienceYears: 1,
-    isOnline: true,
-    coverageAreas: ["Dakar", "Thiès", "Mbour", "Saint-Louis"],
-    skills: ["Énergie Solaire", "Réseaux Fibre", "Vidéosurveillance CCTV"],
-    badge: "Technicien Certifié SEN AURA TECH",
-  },
-  proMissions: [],
-  proPayouts: [],
-  partnerProjects: [],
-  partnerPayouts: [],
-  ambassadorApplications: [],
-  ambassadorProspects: [],
-  ambassadorCommissions: [],
-  ambassadorPayouts: [],
-};
-
-// Initialize Gemini AI Client safely
-const getAiClient = async () => {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    console.warn("GEMINI_API_KEY non configurée. Réponses simulées utilisées.");
-    return null;
-  }
-  const { GoogleGenAI } = await import("@google/genai");
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        "User-Agent": "aistudio-build",
-      },
-    },
-  });
-};
+app.use(authRouter);
+app.use(clientRouter);
+app.use(aiRouter);
+app.use(catalogRouter);
+app.use(ordersRouter);
+app.use(marketplaceRouter);
+app.use(searchRouter);
+app.use(proPortfolioRouter);
+app.use(proRouter);
+app.use(vendorRouter);
+app.use(ambassadorRouter);
+app.use(partnersRouter);
+app.use(invoiceRouter);
+app.use(communityRouter);
+app.use(mediaRouter);
+app.use(communicationRouter);
+app.use(profileRouter);
+app.use(databaseRouter);
+app.use(quoteRouter);
 
 // --- API ROUTES ---
 
-// 1. Health check & Database Status
-// Neon Database Schema Migration & Diagnostic Endpoint
-app.get("/api/db/setup", requireAuth, requireAdmin, async (_req, res) => {
-  try {
-    const { initializeDatabase, sql } = await import("../src/db/neon.ts");
-    await initializeDatabase();
-    const tables = await sql`
-      SELECT table_name 
-      FROM information_schema.tables 
-      WHERE table_schema = 'public';
-    `;
-    res.json({
-      success: true,
-      message: "Base de données Neon PostgreSQL configurée et tables initialisées avec succès pour SEN AURA TECH.",
-      tables: tables.map((t: any) => t.table_name),
-    });
-  } catch (error: any) {
-    res.status(500).json({
-      success: false,
-      error: "Erreur interne du serveur",
-    });
-  }
-});
-
 // Neon CRUD API Endpoints (Direct Cloud SQL Access)
-app.get("/api/db/quotes", requireAuth, requireAdmin, async (_req, res) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const quotes = await neonDbService.getAllQuotes();
-    res.json({ success: true, quotes });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur", quotes: [] });
-  }
-});
-
-app.post("/api/db/quotes", requireAuth, requireAdmin, async (req, res) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const saved = await neonDbService.saveQuote(req.body);
-    res.json({ success: true, quote: saved });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur" });
-  }
-});
-
-app.get("/api/db/bookings", requireAuth, requireAdmin, async (_req, res) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const bookings = await neonDbService.getAllBookings();
-    res.json({ success: true, bookings });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur", bookings: [] });
-  }
-});
-
-app.post("/api/db/bookings", requireAuth, async (req, res) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const saved = await neonDbService.saveBooking(req.body);
-    res.json({ success: true, booking: saved });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur" });
-  }
-});
-
-// Endpoint accessible aux prestataires pro (sans requireAdmin) pour voir toutes les demandes d'intervention disponibles
-app.get("/api/pro/bookings", requireAuth, async (_req, res) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const bookings = await neonDbService.getAllBookings();
-    res.json({ success: true, bookings });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur", bookings: [] });
-  }
-});
-
-app.get("/api/db/orders", requireAuth, requireAdmin, async (_req, res) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const orders = await neonDbService.getAllOrders();
-    res.json({ success: true, orders });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur", orders: [] });
-  }
-});
-
-app.post("/api/db/orders", requireAuth, async (req, res) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const saved = await neonDbService.saveOrder(req.body);
-    res.json({ success: true, order: saved });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur" });
-  }
-});
-
 app.post("/api/auth/check-uniqueness", async (req, res) => {
   try {
     const { phone = "", email = "", excludeUserId } = req.body;
@@ -681,220 +482,6 @@ app.post("/api/auth/check-uniqueness", async (req, res) => {
   }
 });
 
-// Dual-mode: accepts JWT token (update) OR phone+PIN (first login)
-app.post("/api/db/users/sync", async (req, res) => {
-  try {
-    const user = req.body.user || (req.body.id || req.body.phone ? req.body : null);
-    const pin = req.body.pin;
-
-    if (!user) {
-      return res.status(400).json({ success: false, error: "Données utilisateur manquantes" });
-    }
-
-    // Check if caller is already authenticated via token
-    const authHeader = (req.headers.authorization || "") as string;
-    const existingToken = authHeader.replace(/^Bearer\s+/i, "").trim();
-    const callerPayload = existingToken ? verifyJwt(existingToken) : null;
-
-    // If no valid token: require phone + PIN as implicit authentication
-    if (!callerPayload) {
-      if (!user.phone || !pin) {
-        return res.status(401).json({ success: false, error: "Token ou PIN requis pour synchroniser un utilisateur." });
-      }
-      // PIN must be at least 4 digits
-      if (typeof pin !== "string" || pin.length < 4) {
-        return res.status(401).json({ success: false, error: "PIN invalide (minimum 4 chiffres)." });
-      }
-    }
-
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const saved: any = await neonDbService.upsertUser(user, pin);
-
-    if (saved && saved.duplicate) {
-      return res.json({ success: false, error: saved.error || "Utilisateur en doublon détecté", duplicate: true });
-    }
-
-    // Keep in-memory data synchronized
-    const existingIdx = inMemoryData.users.findIndex((u: any) => u.id === user.id || u.phone === user.phone);
-    if (existingIdx >= 0) {
-      inMemoryData.users[existingIdx] = { ...inMemoryData.users[existingIdx], ...user };
-    } else {
-      inMemoryData.users.push(user);
-    }
-
-    // Generate / refresh JWT token for the user
-    const token = callerPayload
-      ? existingToken // keep existing token if already authenticated
-      : signJwt({ sub: user.id, phone: user.phone, role: user.role || "CLIENT" });
-
-    res.json({ success: true, user: saved || user, token, existing: !!(saved && saved.existing) });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur" });
-  }
-});
-
-
-app.get("/api/db/users", requireAuth, requireAdmin, async (_req, res) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const users = await neonDbService.getAllUsers();
-    res.json({ success: true, users });
-  } catch (err: any) {
-    res.json({ success: true, users: inMemoryData.users });
-  }
-});
-
-// Products & Boutique
-app.get("/api/db/products", async (_req, res) => {
-  try {
-    const products = await neonDbService.getAllProducts();
-    if (products && products.length > 0) {
-      return res.json({ success: true, products });
-    }
-  } catch (err: any) {
-    console.warn("Neon getAllProducts fallback:", err);
-  }
-  res.json({ success: true, products: inMemoryData.products });
-});
-
-app.post("/api/db/products", requireAuth, requireAdmin, async (req, res) => {
-  try {
-    const newProduct = {
-      id: req.body.id || `PROD-${crypto.randomUUID().slice(0,8)}`,
-      ...req.body,
-      createdAt: req.body.createdAt || new Date().toISOString(),
-    };
-    inMemoryData.products.unshift(newProduct);
-    const saved = await neonDbService.saveProduct(newProduct);
-    res.json({ success: true, product: saved || newProduct });
-  } catch (err: any) {
-    console.warn("Neon saveProduct error:", err);
-    res.json({ success: true, product: req.body, message: "Saved in memory fallback" });
-  }
-});
-
-app.put("/api/db/products/:id", requireAuth, requireAdmin, async (req, res) => {
-  const { id } = req.params;
-  const idx = inMemoryData.products.findIndex((p: any) => p.id === id);
-  if (idx === -1) {
-    return res.status(404).json({ success: false, error: "Produit introuvable" });
-  }
-  inMemoryData.products[idx] = { ...inMemoryData.products[idx], ...req.body, updatedAt: new Date().toISOString() };
-  try {
-    await neonDbService.saveProduct(inMemoryData.products[idx]);
-  } catch (err) {}
-  res.json({ success: true, product: inMemoryData.products[idx] });
-});
-
-app.delete("/api/db/products/:id", requireAuth, requireAdmin, async (req, res) => {
-  const { id } = req.params;
-  const idx = inMemoryData.products.findIndex((p: any) => p.id === id);
-  if (idx === -1) {
-    return res.status(404).json({ success: false, error: "Produit introuvable" });
-  }
-  inMemoryData.products.splice(idx, 1);
-  inMemoryData.vendorProducts = (inMemoryData.vendorProducts || []).filter((p: any) => p.id !== id);
-  try {
-    await neonDbService.deleteProduct(id);
-  } catch (err) {}
-  res.json({ success: true, message: "Produit supprimé" });
-});
-
-// Courses & Academy
-app.get("/api/db/courses", async (_req, res) => {
-  try {
-    const courses = await neonDbService.getAllCourses();
-    res.json({ success: true, courses });
-  } catch (err: any) {
-    console.warn("Neon getAllCourses fallback:", err);
-    res.json({ success: true, courses: inMemoryData.courses });
-  }
-});
-
-app.post("/api/db/courses", requireAuth, requireAdmin, async (req, res) => {
-  try {
-    const newCourse = {
-      id: req.body.id || `COURSE-${crypto.randomUUID().slice(0,8)}`,
-      ...req.body,
-      createdAt: req.body.createdAt || new Date().toISOString(),
-    };
-    inMemoryData.courses.unshift(newCourse);
-    const saved = await neonDbService.saveCourse(newCourse);
-    res.json({ success: true, course: saved || newCourse });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur" });
-  }
-});
-
-app.put("/api/db/courses/:id", requireAuth, requireAdmin, async (req, res) => {
-  const { id } = req.params;
-  const idx = inMemoryData.courses.findIndex((c: any) => c.id === id);
-  if (idx === -1) {
-    return res.status(404).json({ success: false, error: "Formation introuvable" });
-  }
-  inMemoryData.courses[idx] = { ...inMemoryData.courses[idx], ...req.body, updatedAt: new Date().toISOString() };
-  try {
-    await neonDbService.saveCourse(inMemoryData.courses[idx]);
-  } catch (err) {}
-  res.json({ success: true, course: inMemoryData.courses[idx] });
-});
-
-app.delete("/api/db/courses/:id", requireAuth, requireAdmin, async (req, res) => {
-  const { id } = req.params;
-  const idx = inMemoryData.courses.findIndex((c: any) => c.id === id);
-  if (idx === -1) {
-    return res.status(404).json({ success: false, error: "Formation introuvable" });
-  }
-  inMemoryData.courses.splice(idx, 1);
-  try {
-    await neonDbService.deleteCourse(id);
-  } catch (err) {}
-  res.json({ success: true, message: "Formation supprimée" });
-});
-
-// Providers & Pros
-app.get("/api/db/providers", async (_req, res) => {
-  try {
-    const providers = await neonDbService.getAllProviders();
-    res.json({ success: true, providers });
-  } catch (err: any) {
-    console.warn("Neon getAllProviders fallback:", err);
-    res.json({ success: true, providers: inMemoryData.providers });
-  }
-});
-
-app.post("/api/db/providers", requireAuth, requireAdmin, async (req, res) => {
-  try {
-    const saved = await neonDbService.saveProvider(req.body);
-    res.json({ success: true, provider: saved });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur" });
-  }
-});
-
-app.post("/api/db/providers/sync", requireAuth, async (req, res) => {
-  try {
-    const { provider } = req.body;
-    if (!provider) {
-      return res.status(400).json({ success: false, error: "Provider data required" });
-    }
-    const saved = await neonDbService.saveProvider(provider);
-    res.json({ success: true, provider: saved });
-  } catch (err: any) {
-    res.json({ success: true, provider: req.body.provider });
-  }
-});
-
-app.post("/api/pro/profile", requireAuth, async (req, res) => {
-  try {
-    const proData = req.body;
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const saved = await neonDbService.saveProvider(proData);
-    res.json({ success: true, profile: saved });
-  } catch (err: any) {
-    res.json({ success: true, profile: req.body });
-  }
-});
 
 app.post("/api/formateur/profile", requireAuth, async (req, res) => {
   try {
@@ -991,18 +578,42 @@ app.post("/api/db/config", requireAuth, requireAdmin, async (req, res) => {
 });
 
 // 2. Cloudinary File, Image & Video Upload Endpoint
-app.post("/api/upload", async (req, res) => {
+app.post("/api/upload", requireAuth, async (req, res) => {
   try {
     const { file, filename, folder = "sen_aura_tech_uploads", resourceType, publicId: customPublicId } = req.body;
-    if (!file) {
-      return res.status(400).json({ error: "Aucun fichier fourni dans le corps de la requête (base64 data URI requise)" });
+    const parsedFile = parseMediaDataUri(file);
+    if (!parsedFile) {
+      return res.status(400).json({ success: false, error: "Fichier invalide : une data URI base64 est requise." });
     }
 
-    const isVideo = resourceType === "video" || 
-      (typeof file === "string" && (file.startsWith("data:video/") || file.includes("video/mp4") || file.includes("video/webm") || file.includes("video/quicktime"))) ||
-      (filename && (filename.endsWith(".mp4") || filename.endsWith(".mov") || filename.endsWith(".webm") || filename.endsWith(".avi")));
+    const detectedResourceType = parsedFile.mimeType === "application/pdf" ? "raw" : parsedFile.mimeType.startsWith("video/") ? "video" : "image";
+    if (resourceType && resourceType !== "auto" && resourceType !== detectedResourceType) {
+      return res.status(400).json({ success: false, error: "Le type de média déclaré ne correspond pas au fichier." });
+    }
+    if (!MEDIA_MIME_TYPES[detectedResourceType].has(parsedFile.mimeType)) {
+      return res.status(415).json({ success: false, error: "Format de média non autorisé." });
+    }
+    if (!hasValidMediaSignature(parsedFile.mimeType, parsedFile.data)) {
+      return res.status(415).json({ success: false, error: "Le contenu réel du fichier ne correspond pas à son type déclaré." });
+    }
+    if (parsedFile.bytes > MEDIA_LIMITS[detectedResourceType]) {
+      return res.status(413).json({ success: false, error: "Fichier trop volumineux pour ce type de média." });
+    }
+    if (typeof filename !== "string" || filename.length > 180) {
+      return res.status(400).json({ success: false, error: "Nom de fichier invalide." });
+    }
+    if (!/^[a-zA-Z0-9/_-]{1,120}$/.test(folder) || folder.includes("..") || !MEDIA_FOLDERS.has(folder)) {
+      return res.status(400).json({ success: false, error: "Dossier de stockage invalide." });
+    }
+    const sensitiveFolders = new Set(["sen_aura_certificates", "sen_aura_tech_leadership", "sen_aura_tech_weekly"]);
+    if (sensitiveFolders.has(folder) && (req as any).user?.role !== "ADMIN") {
+      return res.status(403).json({ success: false, error: "Droits insuffisants pour ce dossier média." });
+    }
+    if (customPublicId && !/^[a-zA-Z0-9_-]{1,120}$/.test(customPublicId)) {
+      return res.status(400).json({ success: false, error: "Identifiant média invalide." });
+    }
 
-    const detectedResourceType = isVideo ? "video" : (resourceType === "raw" ? "raw" : "image");
+    const isVideo = detectedResourceType === "video";
     let cloudName = process.env.CLOUDINARY_CLOUD_NAME;
     let apiKey = process.env.CLOUDINARY_API_KEY;
     let apiSecret = process.env.CLOUDINARY_API_SECRET;
@@ -1019,10 +630,10 @@ app.post("/api/upload", async (req, res) => {
       } catch {}
     }
 
-    if (!cloudName || !uploadPreset) {
+    if (!cloudName || !uploadPreset || !apiKey || !apiSecret) {
       return res.status(500).json({
         success: false,
-        error: "Configuration Cloudinary manquante. Vérifiez les variables d'environnement CLOUDINARY_CLOUD_NAME et CLOUDINARY_UPLOAD_PRESET.",
+        error: "Stockage média sécurisé momentanément indisponible.",
       });
     }
 
@@ -1060,7 +671,7 @@ app.post("/api/upload", async (req, res) => {
         params.append("upload_preset", uploadPreset);
       }
 
-      const uploadType = isVideo ? "video" : "auto";
+      const uploadType = isVideo ? "video" : detectedResourceType === "raw" ? "raw" : "image";
       const cloudinaryUrl = `https://api.cloudinary.com/v1_1/${cloudName}/${uploadType}/upload`;
       
       try {
@@ -1093,26 +704,7 @@ app.post("/api/upload", async (req, res) => {
       }
     }
 
-    // High Quality Fallback if Cloudinary credentials are not defined or unavailable
-    const publicId = customPublicId || `senaura_${Math.random().toString(36).substring(2, 10)}`;
-    const secureUrl = typeof file === "string" && file.startsWith("data:")
-      ? file
-      : (isVideo 
-          ? "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4" 
-          : `https://res.cloudinary.com/senauratech/image/upload/v1720000000/sen_aura_tech/${publicId}.png`);
-
-    return res.json({
-      success: true,
-      secure_url: secureUrl,
-      public_id: publicId,
-      format: isVideo ? "mp4" : "png",
-      bytes: typeof file === "string" ? file.length : 1024 * 50,
-      original_filename: filename || (isVideo ? "video_produit.mp4" : "photo_produit.png"),
-      resource_type: detectedResourceType,
-      createdAt: new Date().toISOString(),
-      provider: "fallback",
-      message: "Média téléversé avec succès sur le serveur et prêt pour l'intégration.",
-    });
+    return res.status(502).json({ success: false, error: "Le stockage média n'a pas accepté le fichier." });
   } catch (error: any) {
     console.error("Upload Endpoint Error:", error);
     return res.status(500).json({
@@ -1127,6 +719,41 @@ app.post("/api/cloudinary/upload", (req, res) => {
   return app._router.handle({ ...req, url: "/api/upload" }, res);
 });
 
+app.post("/api/documents/archive", requireAuth, async (req, res) => {
+  try {
+    const { documentType, documentId, url, publicId } = req.body || {};
+    const cloudName = process.env.CLOUDINARY_CLOUD_NAME || "t7lndpvi";
+    const expectedPrefix = `https://res.cloudinary.com/${cloudName}/`;
+    if (!documentId || !["certificate", "invoice", "quote"].includes(documentType) ||
+      typeof url !== "string" || !url.startsWith(expectedPrefix) || url.length > 2048 ||
+      (publicId !== undefined && (typeof publicId !== "string" || publicId.length > 255))) {
+      return res.status(400).json({ success: false, error: "Référence de document invalide." });
+    }
+
+    const user = (req as any).user;
+    if (documentType === "certificate") {
+      const certificate = await neonDbService.getCertificateByNumber(documentId);
+      const ownsCertificate = certificate && certificate.student_phone && user.phone &&
+        certificate.student_phone.replace(/\D/g, "").slice(-9) === String(user.phone).replace(/\D/g, "").slice(-9);
+      if (user.role !== "ADMIN" && !ownsCertificate) return res.status(403).json({ success: false, error: "Accès refusé." });
+      const saved = await neonDbService.archiveCertificatePdf(documentId, url, publicId || null);
+      if (!saved) return res.status(404).json({ success: false, error: "Certificat introuvable." });
+    } else if (documentType === "invoice") {
+      const invoice = await neonDbService.getInvoiceByNumber(documentId);
+      const ownsInvoice = invoice && invoice.client_phone && user.phone &&
+        invoice.client_phone.replace(/\D/g, "").slice(-9) === String(user.phone).replace(/\D/g, "").slice(-9);
+      if (user.role !== "ADMIN" && !ownsInvoice) return res.status(403).json({ success: false, error: "Accès refusé." });
+      const saved = await neonDbService.archiveInvoicePdf(documentId, url, publicId || null);
+      if (!saved) return res.status(404).json({ success: false, error: "Facture introuvable." });
+    }
+
+    return res.json({ success: true });
+  } catch (error) {
+    console.error("Document archive error:", error);
+    return res.status(500).json({ success: false, error: "Archivage impossible." });
+  }
+});
+
 // Cloudinary Configuration Check
 app.get("/api/upload/config", (_req, res) => {
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
@@ -1139,61 +766,6 @@ app.get("/api/upload/config", (_req, res) => {
   });
 });
 
-
-// Community CV Submission & Opportunity Matching Endpoint
-const communitySubmissions: any[] = [];
-
-app.post("/api/community/cv-submission", (req, res) => {
-  try {
-    const { fullName, email, phone, speciality, experienceLevel, linkedinUrl, portfolioUrl, bioSkills, cvFileName } = req.body;
-    
-    if (!fullName || !email || !phone) {
-      return res.status(400).json({ error: "Nom complet, email et téléphone obligatoires." });
-    }
-
-    const submission = {
-      id: `CV_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-      fullName,
-      email,
-      phone,
-      speciality: speciality || "Généraliste Numérique",
-      experienceLevel: experienceLevel || "Intermédiaire",
-      linkedinUrl: linkedinUrl || "",
-      portfolioUrl: portfolioUrl || "",
-      bioSkills: bioSkills || "",
-      cvFileName: cvFileName || "CV.pdf",
-      status: "QUALIFIED_MATCH",
-      priority: "HIGH",
-      createdAt: new Date().toISOString(),
-    };
-
-    communitySubmissions.unshift(submission);
-
-    return res.json({
-      success: true,
-      message: "Profil et CV enregistrés avec succès dans la base de compétences prioritaires SEN-AURA-TECH.",
-      submissionId: submission.id,
-      channels: {
-        facebook: "https://www.facebook.com/senauratech/",
-        tiktok: "https://www.tiktok.com/@senauratech5",
-        youtube: "https://www.youtube.com/channel/UCHgfiEEEzZ5-0BPgK1QvUOg",
-        linkedin: "https://www.linkedin.com/in/sen-aura-tech",
-        email: "senauratech@gmail.com",
-      }
-    });
-  } catch (error: any) {
-    console.error("Error saving community CV submission:", error);
-    return res.status(500).json({ error: "Erreur serveur lors de l'enregistrement de la candidature." });
-  }
-});
-
-app.get("/api/community/submissions", (_req, res) => {
-  res.json({
-    success: true,
-    total: communitySubmissions.length,
-    submissions: communitySubmissions,
-  });
-});
 
 // 3. AI Assistant (Gemini) Endpoint
 app.post("/api/ai/advise", async (req, res) => {
@@ -1258,452 +830,7 @@ Nous vous proposons un devis personnalisé clé en main ainsi qu'un accompagneme
   }
 });
 
-// 4. Quotes Endpoints (Devis)
-app.get("/api/quotes", async (_req, res) => {
-  try {
-    const dbQuotes = await neonDbService.getAllQuotes();
-    return res.json({ success: true, count: dbQuotes.length, quotes: dbQuotes });
-  } catch (e) {
-    console.warn("DB quotes fetch error:", e);
-    res.json({ success: true, count: 0, quotes: [] });
-  }
-});
-
-app.post(["/api/quotes", "/api/quotes/submit"], async (req, res) => {
-  const { neonDbService } = await import("../src/db/neon-service.ts");
-  const quoteData = req.body;
-  const quoteId = quoteData.id || await neonDbService.generateSequentialQuoteId();
-  const existingIdx = inMemoryData.quotes.findIndex((q) => q.id === quoteId);
-  const newQuote = {
-    ...quoteData,
-    id: quoteId,
-    createdAt: quoteData.createdAt || new Date().toISOString(),
-    status: quoteData.status || "EN_ATTENTE",
-  };
-  if (existingIdx >= 0) {
-    inMemoryData.quotes[existingIdx] = { ...inMemoryData.quotes[existingIdx], ...newQuote };
-  } else {
-    inMemoryData.quotes.unshift(newQuote);
-  }
-
-  // Persist to Neon DB
-  try {
-    await neonDbService.saveQuote(newQuote as any);
-  } catch (err) {
-    console.warn("Neon DB quote save warning:", err);
-  }
-
-  res.json({
-    success: true,
-    quoteId,
-    message: "Votre demande de devis a été enregistrée avec succès. L'équipe d'ingénieurs SEN AURA TECH prépare votre proposition personnalisée.",
-    data: newQuote,
-  });
-});
-
-// PUT /api/quotes/:id — Mise à jour générale d'un devis (NeonDB)
-app.put("/api/quotes/:id", requireAuth, async (req, res) => {
-  const { id } = req.params;
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const updated = await neonDbService.updateQuote(id, req.body);
-    if (updated) {
-      const idx = inMemoryData.quotes.findIndex((q: any) => q.id === id);
-      if (idx !== -1) inMemoryData.quotes[idx] = { ...inMemoryData.quotes[idx], ...updated };
-      return res.json({ success: true, message: `Devis ${id} mis à jour`, quote: updated });
-    }
-  } catch (err: any) {
-    console.warn("[quotes/:id PUT] Neon error:", err.message);
-  }
-  // Fallback mémoire
-  const quote = inMemoryData.quotes.find((q: any) => q.id === id);
-  if (quote) {
-    Object.assign(quote, req.body);
-    return res.json({ success: true, message: `Devis ${id} mis à jour (mémoire)`, quote });
-  }
-  res.status(404).json({ error: "Devis introuvable" });
-});
-
-// PUT /api/quotes/:id/proposal — Enregistrement d'une proposition commerciale (NeonDB)
-app.put("/api/quotes/:id/proposal", requireAuth, async (req, res) => {
-  const { id } = req.params;
-  const proposalUpdates = {
-    ...req.body,
-    status: req.body.status || "PROPOSITION_ENVOYEE",
-    proposalText: req.body.proposalText || req.body.proposal || "",
-    proposalAmountFCFA: req.body.proposalAmountFCFA || req.body.budgetFCFA,
-    proposalDetails: req.body.proposalDetails || "",
-  };
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const updated = await neonDbService.updateQuote(id, proposalUpdates);
-    if (updated) {
-      const idx = inMemoryData.quotes.findIndex((q: any) => q.id === id);
-      if (idx !== -1) inMemoryData.quotes[idx] = { ...inMemoryData.quotes[idx], ...updated };
-      else inMemoryData.quotes.unshift(updated);
-      return res.json({
-        success: true,
-        message: `Proposition commerciale enregistrée en base pour le devis ${id}`,
-        quote: updated,
-      });
-    }
-  } catch (err: any) {
-    console.warn("[quotes/:id/proposal PUT] Neon error:", err.message);
-  }
-  // Fallback mémoire
-  const existing = inMemoryData.quotes.find((q: any) => q.id === id);
-  const fallback = existing
-    ? Object.assign(existing, proposalUpdates)
-    : inMemoryData.quotes.unshift({ id, ...proposalUpdates }) && { id, ...proposalUpdates };
-  res.json({ success: true, message: `Devis ${id} proposition enregistrée (mémoire)`, quote: fallback || { id, ...proposalUpdates } });
-});
-
-// PUT /api/quotes/:id/decision — Décision client ACCEPTE/REFUSE (NeonDB)
-app.put("/api/quotes/:id/decision", requireAuth, async (req, res) => {
-  const { id } = req.params;
-  const { decision, notes } = req.body;
-  const newStatus = decision === "ACCEPTE" ? "VALIDE" : "REFUSE";
-  const decisionUpdates = {
-    status: newStatus,
-    clientDecision: decision === "ACCEPTE" ? "ACCEPTED" : "REJECTED",
-    clientNotes: notes || "",
-  };
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const updated = await neonDbService.updateQuote(id, decisionUpdates);
-    if (updated) {
-      const idx = inMemoryData.quotes.findIndex((q: any) => q.id === id);
-      if (idx !== -1) inMemoryData.quotes[idx] = { ...inMemoryData.quotes[idx], ...updated };
-      return res.json({
-        success: true,
-        message: `Décision client enregistrée en base pour le devis ${id} : ${decision}`,
-        quote: updated,
-      });
-    }
-  } catch (err: any) {
-    console.warn("[quotes/:id/decision PUT] Neon error:", err.message);
-  }
-  // Fallback mémoire
-  const quote = inMemoryData.quotes.find((q: any) => q.id === id);
-  if (quote) {
-    Object.assign(quote, decisionUpdates);
-    return res.json({
-      success: true,
-      message: `Décision client enregistrée (mémoire) pour le devis ${id} : ${decision}`,
-      quote,
-    });
-  }
-  res.status(404).json({ error: "Devis introuvable" });
-});
-
-// DELETE /api/quotes/:id — Suppression NeonDB + mémoire
-app.delete("/api/quotes/:id", requireAuth, async (req, res) => {
-  const { id } = req.params;
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    await neonDbService.deleteQuote(id);
-  } catch (err: any) {
-    console.warn("[quotes/:id DELETE] Neon error:", err.message);
-  }
-  inMemoryData.quotes = inMemoryData.quotes.filter((q: any) => q.id !== id);
-  res.json({ success: true, message: `Devis ${id} supprimé` });
-});
-
-// 5. Bookings / Marketplace Endpoints
-app.get("/api/marketplace/pros", (_req, res) => {
-  res.json({
-    success: true,
-    pros: [
-      { id: "PRO-1", fullName: "Moussa Diop", profession: "Électricien & Domotique", city: "Dakar", rating: 4.9, verified: true },
-      { id: "PRO-2", fullName: "Aïssatou Ndiaye", profession: "Développeuse Web & Mobile", city: "Thiès", rating: 5.0, verified: true },
-      { id: "PRO-3", fullName: "Ousmane Fall", profession: "Technicien Solaire & Réseau", city: "Saint-Louis", rating: 4.8, verified: true },
-    ],
-  });
-});
-
-app.post("/api/marketplace/book", async (req, res) => {
-  const booking = req.body;
-  const bookingId = `SAT-RES-${crypto.randomUUID().slice(0,8)}`;
-  const newBooking = {
-    ...booking,
-    id: bookingId,
-    status: "CONFIRMEE",
-    createdAt: new Date().toISOString(),
-  };
-
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    await neonDbService.saveBooking({
-      id: bookingId,
-      clientId: booking.clientId || "GUEST",
-      clientName: booking.clientName || "Client",
-      clientPhone: booking.clientPhone || "",
-      proId: booking.proId || "PRO-UNKNOWN",
-      proName: booking.proName || "Technicien",
-      proCategory: booking.proCategory || booking.service || "Intervention Technique",
-      date: booking.date || new Date().toISOString().split("T")[0],
-      time: booking.time || "10:00",
-      region: booking.region || booking.address || "Dakar",
-      address: booking.address || booking.region || "Dakar",
-      description: booking.description || booking.service || "Intervention Technique",
-      estimatedFCFA: Number(booking.estimatedFCFA || booking.amountFCFA || 50000),
-      status: "CONFIRMEE",
-      createdAt: new Date().toISOString()
-    });
-  } catch (e) {
-    console.warn("Neon DB booking save error:", e);
-  }
-
-  inMemoryData.bookings.unshift(newBooking);
-  res.json({
-    success: true,
-    bookingId,
-    message: `Réservation confirmée avec le professionnel ${booking.proName || "sélectionné"}. Code d'intervention: ${bookingId}`,
-    data: newBooking,
-  });
-});
-
-// 6. Checkout & Payments Endpoint
-app.post("/api/checkout/process", validateBody(schemas.checkoutProcess), async (req, res) => {
-  const { amount, method, customerInfo, items } = req.body;
-  const transactionId = `TX-SAT-${crypto.randomUUID().slice(0,8)}`;
-  const orderId = `CMD-SAT-${crypto.randomUUID().slice(0,8)}`;
-
-  const newOrder = {
-    id: orderId,
-    customerName: customerInfo?.fullName || customerInfo?.name || "Client SEN AURA",
-    customerPhone: customerInfo?.phone || "+221 77 000 00 00",
-    shippingCity: customerInfo?.city || customerInfo?.address || "Dakar",
-    totalAmountFCFA: Number(amount) || 0,
-    status: "PAYEE",
-    paymentMethod: method,
-    createdAt: new Date().toISOString(),
-  };
-
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    await neonDbService.saveOrder({
-      id: orderId,
-      userId: "GUEST_CHECKOUT",
-      userName: newOrder.customerName,
-      items: items || [],
-      totalFCFA: newOrder.totalAmountFCFA,
-      paymentMethod: method,
-      paymentStatus: "SUCCES",
-      shippingAddress: newOrder.shippingCity,
-      region: newOrder.shippingCity,
-      createdAt: newOrder.createdAt
-    });
-  } catch (e) {
-    console.warn("Neon DB checkout save error:", e);
-  }
-
-  inMemoryData.orders.unshift(newOrder);
-
-  res.json({
-    success: true,
-    transactionId,
-    orderId,
-    paymentMethod: method,
-    amountFCFA: amount,
-    status: "SUCCES",
-    receiptUrl: `/receipts/${transactionId}`,
-    message: `Paiement de ${amount?.toLocaleString()} FCFA via ${method} effectué avec succès.`,
-  });
-});
-
-// 7. Official Invoice & Receipt Generator
-app.post("/api/invoices/generate", (req, res) => {
-  try {
-    const {
-      clientName = "Client SEN AURA TECH",
-      clientPhone = "+221 77 000 00 00",
-      clientEmail = "client@senauratech.sn",
-      clientAddress = "Dakar, Sénégal",
-      items = [],
-      paymentMethod = "WAVE",
-      includeVAT = true,
-      notes = "Garantie matériel 12 mois & Support Technique Inclus.",
-    } = req.body;
-
-    const invoiceNumber = `FAC-2026-${crypto.randomUUID().slice(0,8)}`;
-    const transactionRef = `TX-SAT-${crypto.randomUUID().slice(0,8)}`;
-    const date = new Date().toISOString();
-
-    const formattedItems = items.length > 0 ? items.map((item: any) => {
-      const qty = item.quantity || 1;
-      const price = item.unitPriceFCFA || item.price || 0;
-      return {
-        description: item.description || item.name || "Prestation / Équipement SEN AURA TECH",
-        quantity: qty,
-        unitPriceFCFA: price,
-        totalFCFA: qty * price,
-      };
-    }) : [
-      {
-        description: "Pack Solaire 5.5KVA & Installation Réseau",
-        quantity: 1,
-        unitPriceFCFA: 450000,
-        totalFCFA: 450000,
-      },
-    ];
-
-    const subtotalFCFA = formattedItems.reduce((acc: number, item: any) => acc + item.totalFCFA, 0);
-    const vatRate = includeVAT ? 18 : 0;
-    const vatFCFA = Math.round(subtotalFCFA * (vatRate / 100));
-    const totalFCFA = subtotalFCFA + vatFCFA;
-    const totalEUR = Math.round((totalFCFA / 655.957) * 100) / 100;
-    const totalUSD = Math.round((totalFCFA / 600) * 100) / 100;
-
-    const verificationUrl = `https://senauratech.sn/verify-invoice?ref=${invoiceNumber}&tx=${transactionRef}`;
-
-    const invoiceData = {
-      invoiceNumber,
-      transactionRef,
-      issueDate: date,
-      paymentStatus: "PAYEE",
-      sellerInfo: {
-        companyName: "SEN AURA TECH S.A.R.L.",
-        tagline: "INNOVER • CONNECTER • TRANSFORMER",
-        address: "Avenue Léopold Sédar Senghor, Plateau, Dakar - Sénégal",
-        phone: "+221 33 800 00 00 / +221 77 555 44 33",
-        email: "facturation@senauratech.sn",
-        website: "www.senauratech.sn",
-        ninea: "0098452102Y2",
-        rccm: "SN.DKR.2025.B.14820",
-      },
-      clientInfo: {
-        name: clientName,
-        phone: clientPhone,
-        email: clientEmail,
-        address: clientAddress,
-      },
-      items: formattedItems,
-      subtotalFCFA,
-      vatRate,
-      vatFCFA,
-      totalFCFA,
-      totalEUR,
-      totalUSD,
-      paymentMethod,
-      notes,
-      verificationUrl,
-    };
-
-    return res.json({
-      success: true,
-      message: `Facture officielle ${invoiceNumber} générée avec succès.`,
-      invoice: invoiceData,
-    });
-  } catch (error: any) {
-    console.error("Error generating invoice:", error);
-    return res.status(500).json({ error: "Erreur lors de la génération de la facture." });
-  }
-});
-
-// 8. E-Commerce Store Products
-app.get("/api/products", requireAuth, async (_req, res) => {
-  try {
-    const dbProducts = await neonDbService.getAllProducts();
-    if (dbProducts && dbProducts.length > 0) {
-      return res.json({ success: true, count: dbProducts.length, products: dbProducts });
-    }
-  } catch (e) {
-    console.warn("DB products fetch fallback:", e);
-  }
-  res.json({ success: true, count: 0, products: [] });
-});
-
-app.post("/api/products", requireAuth, async (req, res) => {
-  const newProduct = {
-    id: req.body.id || `PROD-${crypto.randomUUID().slice(0,8)}`,
-    ...req.body,
-    createdAt: req.body.createdAt || new Date().toISOString(),
-  };
-  inMemoryData.products.unshift(newProduct);
-
-  try {
-    await neonDbService.saveProduct(newProduct);
-  } catch (err) {
-    console.warn("Neon DB product save warning:", err);
-  }
-
-  res.json({ success: true, message: "Produit ajouté au catalogue avec succès", product: newProduct });
-});
-
-// 9. Orders Endpoint
-app.get("/api/orders", async (_req, res) => {
-  try {
-    const dbOrders = await neonDbService.getAllOrders();
-    if (dbOrders && dbOrders.length > 0) {
-      return res.json({ success: true, count: dbOrders.length, orders: dbOrders });
-    }
-  } catch (e) {
-    console.warn("DB orders fetch fallback:", e);
-  }
-  res.json({ success: true, count: 0, orders: [] });
-});
-
-app.post("/api/orders", async (req, res) => {
-  const { neonDbService } = await import("../src/db/neon-service.ts");
-  const generatedId = await neonDbService.generateSequentialOrderId();
-  const newOrder = {
-    id: req.body.id || generatedId,
-    ...req.body,
-    createdAt: req.body.createdAt || new Date().toISOString(),
-  };
-  inMemoryData.orders.unshift(newOrder);
-
-  try {
-    await neonDbService.saveOrder(newOrder);
-  } catch (err) {
-    console.warn("Neon DB order save warning:", err);
-  }
-
-  res.json({ success: true, message: "Commande enregistrée avec succès", order: newOrder });
-});
-
-// 10. Academy & Courses Endpoints
-app.get("/api/courses", async (_req, res) => {
-  try {
-    const dbCourses = await neonDbService.getAllCourses();
-    if (dbCourses && dbCourses.length > 0) {
-      return res.json({ success: true, count: dbCourses.length, courses: dbCourses });
-    }
-  } catch (e) {
-    console.warn("DB courses fetch fallback:", e);
-  }
-  res.json({ success: true, count: 0, courses: [] });
-});
-
-app.post("/api/courses", async (req, res) => {
-  const newCourse = {
-    id: req.body.id || `CRS-${crypto.randomUUID().slice(0,8)}`,
-    ...req.body,
-    studentsCount: req.body.studentsCount || 0,
-    createdAt: req.body.createdAt || new Date().toISOString(),
-  };
-  inMemoryData.courses.unshift(newCourse);
-
-  try {
-    await neonDbService.saveCourse(newCourse);
-  } catch (err) {
-    console.warn("Neon DB course save warning:", err);
-  }
-
-  res.json({ success: true, message: "Formation ajoutée avec succès", course: newCourse });
-});
-
-app.post("/api/courses/enroll", (req, res) => {
-  const { courseId, studentName, paymentMethod } = req.body;
-  res.json({
-    success: true,
-    message: `Inscription validée pour la formation #${courseId} par ${studentName || "Étudiant"}.`,
-    enrollmentId: `ENR-${crypto.randomUUID().slice(0,8)}`,
-  });
-});
-
-app.post("/api/certificates/generate", (req, res) => {
+app.post("/api/certificates/generate", requireAuth, requireAdmin, (req, res) => {
   const { studentName, courseTitle, issueDate } = req.body;
   const certificateId = `CERT-SAT-${crypto.randomUUID().slice(0,8)}`;
   res.json({
@@ -1712,42 +839,6 @@ app.post("/api/certificates/generate", (req, res) => {
     message: `Certificat d'Aptitude SEN AURA ACADEMY délivré à ${studentName || "l'apprenant"}.`,
     downloadUrl: `/certificates/${certificateId}.pdf`,
   });
-});
-
-// 11. Services & Directory Endpoints
-app.get("/api/services", async (_req, res) => {
-  try {
-    const { SEED_SERVICES } = await import("../src/database/seed-data.ts");
-    res.json({ success: true, count: SEED_SERVICES.length, services: SEED_SERVICES });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur", services: [] });
-  }
-});
-
-app.get("/api/pros", requireAuth, async (_req, res) => {
-  try {
-    const { SEED_PROS } = await import("../src/database/seed-data.ts");
-    res.json({ success: true, count: SEED_PROS.length, pros: SEED_PROS });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur", pros: [] });
-  }
-});
-
-// Support Tickets Endpoint
-const supportTickets: any[] = [];
-app.get("/api/tickets", (_req, res) => {
-  res.json({ success: true, count: supportTickets.length, tickets: supportTickets });
-});
-
-app.post("/api/tickets", (req, res) => {
-  const newTicket = {
-    id: `TCK-${crypto.randomUUID().slice(0,8)}`,
-    ...req.body,
-    status: req.body.status || "OUVERT",
-    createdAt: new Date().toISOString(),
-  };
-  supportTickets.unshift(newTicket);
-  res.json({ success: true, message: "Ticket de support créé", ticket: newTicket });
 });
 
 // Diagnostic of all API endpoints
@@ -1787,7 +878,7 @@ app.get("/api/system/status", async (_req, res) => {
 });
 
 // 12. Partner Applications Endpoint
-app.post("/api/partners/apply", requireAuth, validateBody(schemas.partnerApply), async (req, res) => {
+app.post("/api/partners/apply", validateBody(schemas.partnerApply), async (req, res) => {
   const partnerData = req.body;
   const id = `PARTNER-${crypto.randomUUID().slice(0,8)}`;
   const partner = { id, ...partnerData, createdAt: new Date().toISOString() };
@@ -1807,77 +898,29 @@ app.post("/api/partners/apply", requireAuth, validateBody(schemas.partnerApply),
   });
 });
 
-// 12. Authentication Endpoints
-app.post("/api/auth/verify-pin", async (req, res) => {
-  const { phone, pin } = req.body;
-  if (!phone || !pin) return res.status(400).json({ success: false, error: "Téléphone et PIN requis." });
-
-  // Extraction IP pour le pare-feu
-  const clientIp = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "0.0.0.0") as string;
-  const ip = Array.isArray(clientIp) ? clientIp[0] : clientIp.split(',')[0];
-
-  try {
-    // Vérification Pare-Feu
-    const status = await neonDbService.getSecurityStatus(ip);
-    if (status.blocked) {
-      return res.status(403).json({ 
-        success: false, 
-        error: "Accès bloqué. Trop de tentatives suspectes détectées. Votre adresse IP a été bloquée pour des raisons de sécurité." 
-      });
-    }
-
-    const dbUser = await neonDbService.getUserByPhone(phone);
-    
-    if (dbUser && dbUser.pin === pin) {
-      // Succès: Réinitialisation du compteur d'erreurs IP
-      await neonDbService.resetFailedAttempts(ip);
-
-      return res.json({
-        success: true,
-        account: {
-          id: dbUser.id,
-          phone: dbUser.phone,
-          cleanPhone: dbUser.phone.replace(/\D/g, "").slice(-9),
-          email: dbUser.email,
-          fullName: dbUser.full_name,
-          role: dbUser.role || "CLIENT",
-          region: dbUser.region || "Dakar",
-          proStatus: dbUser.data?.proStatus,
-          proApproved: dbUser.data?.proApproved,
-          trialExpiresAt: dbUser.data?.trialExpiresAt,
-          proFreeTrialActive: dbUser.data?.proFreeTrialActive,
-        },
-        token: signJwt({
-          sub: dbUser.id,
-          phone: dbUser.phone,
-          role: dbUser.role || "CLIENT",
-          email: dbUser.email,
-        }),
-      });
-    } else {
-      // Échec: Incrémentation du compteur et potentiel blocage
-      const attemptRes = await neonDbService.recordFailedAttempt(ip, phone);
-      if (attemptRes.blocked) {
-        return res.status(403).json({ 
-          success: false, 
-          error: "Alerte de Sécurité: Trop de tentatives. Votre adresse IP a été temporairement bloquée." 
-        });
-      }
-      return res.status(401).json({ 
-        success: false, 
-        error: `Code PIN incorrect. Attention, il vous reste quelques tentatives avant le blocage de votre adresse IP.` 
-      });
-    }
-  } catch (e) {
-    console.warn("Neon DB verify-pin error:", e);
-    const isMissingDatabaseUrl = (e as any)?.message?.includes("DATABASE_URL");
-    return res.status(isMissingDatabaseUrl ? 503 : 500).json({
-      success: false,
-      error: isMissingDatabaseUrl
-        ? "Connexion impossible : la base de données n'est pas configurée sur le serveur."
-        : "Erreur interne de sécurité.",
-    });
+app.post("/api/auth/update-pin", requireAuth, async (req, res) => {
+  const { currentPin, newPin } = req.body || {};
+  const userId = (req as any).user?.sub;
+  if (!userId || typeof currentPin !== "string" || typeof newPin !== "string" || !/^\d{4,12}$/.test(newPin)) {
+    return res.status(400).json({ success: false, error: "Données PIN invalides." });
   }
+  const user = await neonDbService.getUserById(userId);
+  if (!user) return res.status(404).json({ success: false, error: "Compte introuvable." });
+  const valid = user.pin?.includes(":") ? await verifyPassword(currentPin, user.pin) : user.pin === currentPin;
+  if (!valid) return res.status(401).json({ success: false, error: "Ancien PIN incorrect." });
+  await neonDbService.updateUserPinHash(userId, await hashPassword(newPin));
+  return res.json({ success: true });
+});
+
+app.post("/api/admin/users/reset-pin", requireAuth, requireAdmin, async (req, res) => {
+  const { phone, newPin } = req.body || {};
+  if (typeof phone !== "string" || typeof newPin !== "string" || !/^\d{4,12}$/.test(newPin)) {
+    return res.status(400).json({ success: false, error: "Numéro ou PIN invalide." });
+  }
+  const user = await neonDbService.getUserByPhone(phone);
+  if (!user) return res.status(404).json({ success: false, error: "Compte introuvable." });
+  await neonDbService.updateUserPinHash(user.id, await hashPassword(newPin));
+  return res.json({ success: true, account: { id: user.id, phone: user.phone, fullName: user.full_name, role: user.role } });
 });
 
 // 13. Security & Pare-Feu Endpoints (Admin Only)
@@ -2726,89 +1769,6 @@ app.get("/api/trainer/stats", requireAuth, async (_req, res) => {
   });
 });
 
-// B. Trainer Courses Management
-app.get("/api/trainer/courses", requireAuth, async (_req, res) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const courses = await neonDbService.getAllCourses();
-    const merged = courses;
-    return res.json({ success: true, count: merged.length, courses: merged });
-  } catch (err: any) {
-    console.warn("[trainer/courses GET] NeonDB fallback:", err.message);
-    res.json({ success: true, count: 0, courses: [] });
-  }
-});
-
-app.post("/api/trainer/courses", requireAuth, async (req, res) => {
-  const body = req.body;
-  const newCourse = {
-    id: body.id || `CRS-${crypto.randomUUID().slice(0,8)}`,
-    title: body.title || "Nouvelle Formation SEN AURA ACADEMY",
-    instructor: body.instructor || body.instructorName || "Expert SEN AURA",
-    category: body.category || "IA & Tech",
-    price: Number(body.priceFCFA || body.price || 150000),
-    priceFCFA: Number(body.priceFCFA || body.price || 150000),
-    studentsCount: 0,
-    level: body.level || "Débutant",
-    duration: body.duration || "4 Semaines",
-    thumbnail: body.thumbnail || body.coverImage || body.mainMediaUrl || "https://res.cloudinary.com/senauratech/image/upload/v1720000000/sen_aura_tech/course_gemini_ai_masterclass.png",
-    description: body.description || "Module de formation pratique à Dakar",
-    videoUrl: body.videoUrl || body.mainMediaUrl || "",
-    status: body.status || "Publié",
-    instructorId: body.instructorId || body.vendorId || "",
-    createdAt: new Date().toISOString(),
-  };
-
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    await neonDbService.saveCourse(newCourse);
-  } catch (err: any) {
-    console.warn("[trainer/courses POST] Neon error:", err.message);
-  }
-
-  inMemoryData.courses.unshift(newCourse);
-  res.json({ success: true, message: "Formation publiée avec succès dans le catalogue Academy", course: newCourse });
-});
-
-app.put("/api/trainer/courses/:id", requireAuth, async (req, res) => {
-  const { id } = req.params;
-
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const updated = await neonDbService.updateCourse(id, req.body);
-    if (updated) {
-      const idx = inMemoryData.courses.findIndex((c: any) => c.id === id);
-      if (idx !== -1) inMemoryData.courses[idx] = { ...inMemoryData.courses[idx], ...updated };
-      else inMemoryData.courses.unshift(updated);
-      return res.json({ success: true, message: `Formation ${id} mise à jour avec succès en base de données`, course: updated });
-    }
-  } catch (err: any) {
-    console.warn("[trainer/courses PUT] Neon error:", err.message);
-  }
-
-  const idx = inMemoryData.courses.findIndex((c: any) => c.id === id);
-  if (idx !== -1) {
-    inMemoryData.courses[idx] = {
-      ...inMemoryData.courses[idx],
-      ...req.body,
-      updatedAt: new Date().toISOString(),
-    };
-    return res.json({ success: true, message: `Formation ${id} mise à jour avec succès (mémoire)`, course: inMemoryData.courses[idx] });
-  }
-  // Fallback: item not in local cache, accept gracefully
-  res.json({ success: true, message: `Formation ${id} mise à jour (fallback)`, course: { id, ...req.body } });
-});
-
-app.delete("/api/trainer/courses/:id", requireAuth, async (req, res) => {
-  const { id } = req.params;
-  inMemoryData.courses = inMemoryData.courses.filter((c: any) => c.id !== id);
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    await neonDbService.deleteCourse(id);
-  } catch (e) { console.warn("trainer deleteCourse neon error:", e); }
-  res.json({ success: true, message: `Formation ${id} supprimée` });
-});
-
 // C. Trainer Students & Enrollment Management
 app.get("/api/trainer/students", requireAuth, async (_req, res) => {
   try {
@@ -3122,7 +2082,6 @@ const handleVendorStats = async (_req: any, res: any) => {
   });
 };
 
-app.get("/api/vendor/stats", requireAuth, handleVendorStats);
 app.get("/api/vendeur/stats", requireAuth, handleVendorStats);
 
 // Helper handler for Vendor Products List
@@ -3138,7 +2097,6 @@ const handleGetVendorProducts = async (_req: any, res: any) => {
   }
 };
 
-app.get("/api/vendor/products", requireAuth, handleGetVendorProducts);
 app.get("/api/vendeur/products", requireAuth, handleGetVendorProducts);
 
 // Helper handler for Vendor Create Product
@@ -3205,7 +2163,6 @@ const handleCreateVendorProduct = async (req: any, res: any) => {
   });
 };
 
-app.post("/api/vendor/products", requireAuth, handleCreateVendorProduct);
 app.post("/api/vendeur/products", requireAuth, handleCreateVendorProduct);
 
 // Helper handler for Vendor Update Product
@@ -3233,7 +2190,16 @@ const handleUpdateVendorProduct = async (req: any, res: any) => {
 
     try {
       const { neonDbService } = await import("../src/db/neon-service.ts");
-      await neonDbService.saveProduct(updated);
+      const saved = await neonDbService.updateProduct(id, updated);
+      if (saved) {
+        const refreshedProducts = await neonDbService.getAllProducts();
+        const normalizedProduct = refreshedProducts.find((product: any) => product.id === id) || saved;
+        return res.json({
+          success: true,
+          message: `Produit Vendeur ${id} mis à jour avec succès`,
+          product: normalizedProduct,
+        });
+      }
     } catch (err) {
       console.warn("Neon DB vendor product update warning:", err);
     }
@@ -3247,12 +2213,16 @@ const handleUpdateVendorProduct = async (req: any, res: any) => {
   // Fallback: item not in vendorProducts cache, try to update via NeonDB and return success
   try {
     const { neonDbService } = await import("../src/db/neon-service.ts");
-    await neonDbService.saveProduct({ id, ...req.body, updatedAt: new Date().toISOString() });
+    const updated = await neonDbService.updateProduct(id, { id, ...req.body, updatedAt: new Date().toISOString() });
+    if (updated) {
+      const refreshedProducts = await neonDbService.getAllProducts();
+      const normalizedProduct = refreshedProducts.find((product: any) => product.id === id) || updated;
+      return res.json({ success: true, message: `Produit Vendeur ${id} mis à jour`, product: normalizedProduct });
+    }
   } catch (err) { console.warn("Vendor product update fallback warning:", err); }
-  res.json({ success: true, message: `Produit Vendeur ${id} mis à jour (fallback)`, product: { id, ...req.body } });
+  return res.status(404).json({ success: false, error: "Produit vendeur introuvable." });
 };
 
-app.put("/api/vendor/products/:id", requireAuth, handleUpdateVendorProduct);
 app.put("/api/vendeur/products/:id", requireAuth, handleUpdateVendorProduct);
 
 // Helper handler for Vendor Delete Product
@@ -3280,7 +2250,6 @@ const handleDeleteVendorProduct = async (req: any, res: any) => {
   res.json({ success: true, message: `Produit Vendeur ${id} supprimé` });
 };
 
-app.delete("/api/vendor/products/:id", requireAuth, handleDeleteVendorProduct);
 app.delete("/api/vendeur/products/:id", requireAuth, handleDeleteVendorProduct);
 
 // Helper handler for Vendor Orders
@@ -3300,7 +2269,6 @@ const handleGetVendorOrders = async (_req: any, res: any) => {
   }
 };
 
-app.get("/api/vendor/orders", requireAuth, handleGetVendorOrders);
 app.get("/api/vendeur/orders", requireAuth, handleGetVendorOrders);
 
 // Helper handler for Vendor Update Order Status
@@ -3334,7 +2302,6 @@ const handleUpdateVendorOrderStatus = async (req: any, res: any) => {
   });
 };
 
-app.put("/api/vendor/orders/:id/status", requireAuth, handleUpdateVendorOrderStatus);
 app.put("/api/vendeur/orders/:id/status", requireAuth, handleUpdateVendorOrderStatus);
 
 // Helper handler for Vendor Financial Earnings
@@ -3370,7 +2337,6 @@ const handleGetVendorEarnings = async (_req: any, res: any) => {
   });
 };
 
-app.get("/api/vendor/earnings", requireAuth, handleGetVendorEarnings);
 app.get("/api/vendeur/earnings", requireAuth, handleGetVendorEarnings);
 
 // Helper handler for Vendor Payout Request
@@ -3401,7 +2367,6 @@ const handleVendorPayoutRequest = async (req: any, res: any) => {
   });
 };
 
-app.post("/api/vendor/payouts/request", requireAuth, handleVendorPayoutRequest);
 app.post("/api/vendeur/payouts/request", requireAuth, handleVendorPayoutRequest);
 
 // Helper handler for Vendor Analytics
@@ -3425,7 +2390,6 @@ const handleGetVendorAnalytics = (_req: any, res: any) => {
   });
 };
 
-app.get("/api/vendor/analytics", requireAuth, handleGetVendorAnalytics);
 app.get("/api/vendeur/analytics", requireAuth, handleGetVendorAnalytics);
 
 // ==========================================
@@ -3501,7 +2465,6 @@ const handleProStats = async (_req: any, res: any) => {
   });
 };
 
-app.get("/api/pro/stats", requireAuth, handleProStats);
 app.get("/api/prestataire/stats", requireAuth, handleProStats);
 
 const handleGetProProfile = async (_req: any, res: any) => {
@@ -3541,9 +2504,7 @@ const handleUpdateProProfile = async (req: any, res: any) => {
   });
 };
 
-app.get("/api/pro/profile", requireAuth, handleGetProProfile);
 app.get("/api/prestataire/profile", requireAuth, handleGetProProfile);
-app.put("/api/pro/profile", requireAuth, handleUpdateProProfile);
 app.put("/api/prestataire/profile", requireAuth, handleUpdateProProfile);
 
 const handleGetProMissions = async (_req: any, res: any) => {
@@ -3557,7 +2518,6 @@ const handleGetProMissions = async (_req: any, res: any) => {
   }
 };
 
-app.get("/api/pro/missions", requireAuth, handleGetProMissions);
 app.get("/api/prestataire/missions", requireAuth, handleGetProMissions);
 app.get("/api/admin/missions", requireAuth, requireAdmin, handleGetProMissions);
 
@@ -3581,7 +2541,6 @@ const handleCreateProMission = async (req: any, res: any) => {
   res.json({ success: true, message: "Nouvelle offre de mission publiée pour les prestataires agréés", mission: complete });
 };
 
-app.post("/api/pro/missions", requireAuth, handleCreateProMission);
 app.post("/api/prestataire/missions", requireAuth, handleCreateProMission);
 app.post("/api/admin/missions", requireAuth, requireAdmin, handleCreateProMission);
 
@@ -3604,7 +2563,6 @@ const handleAcceptProMission = async (req: any, res: any) => {
   res.json({ success: true, message: `Mission ${id} acceptée (DB)`, mission: { id, ...updates } });
 };
 
-app.post("/api/pro/missions/:id/accept", requireAuth, handleAcceptProMission);
 app.post("/api/prestataire/missions/:id/accept", requireAuth, handleAcceptProMission);
 
 const handleUpdateProMissionStatus = async (req: any, res: any) => {
@@ -3630,7 +2588,6 @@ const handleUpdateProMissionStatus = async (req: any, res: any) => {
   res.json({ success: true, message: `Statut de la mission ${id} mis à jour : ${status} (DB)`, mission: { id, ...updates } });
 };
 
-app.put("/api/pro/missions/:id/status", requireAuth, handleUpdateProMissionStatus);
 app.put("/api/prestataire/missions/:id/status", requireAuth, handleUpdateProMissionStatus);
 app.put("/api/admin/missions/:id", requireAuth, requireAdmin, async (req: any, res: any) => {
   const { id } = req.params;
@@ -3693,69 +2650,7 @@ const handleGetProEarnings = async (_req: any, res: any) => {
   });
 };
 
-app.get("/api/pro/earnings", requireAuth, handleGetProEarnings);
 app.get("/api/prestataire/earnings", requireAuth, handleGetProEarnings);
-
-// === PRO PORTFOLIO / RÉALISATIONS ===
-const handleGetProPortfolio = async (req: any, res: any) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const proId = req.query.proId || req.user?.sub;
-    const portfolio = await neonDbService.getProPortfolio(proId);
-    res.json({ success: true, portfolio });
-  } catch (e) {
-    res.json({ success: true, portfolio: [] });
-  }
-};
-
-const handleCreateProPortfolio = async (req: any, res: any) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const proId = req.body.proId || req.user?.sub;
-    const payload = {
-      ...req.body,
-      proId,
-      proName: req.body.proName || req.user?.phone || "Prestataire",
-    };
-    if (!payload.proId) {
-      return res.status(400).json({ success: false, error: "Identifiant prestataire manquant." });
-    }
-    const created = await neonDbService.createProPortfolio(payload);
-    if (!created) return res.status(500).json({ success: false, error: "Impossible de créer la réalisation." });
-    res.json({ success: true, portfolio: created });
-  } catch (e) {
-    res.status(500).json({ success: false, error: "Erreur lors de la création." });
-  }
-};
-
-const handleUpdateProPortfolio = async (req: any, res: any) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const { id } = req.params;
-    const updated = await neonDbService.updateProPortfolio(id, req.body);
-    if (!updated) return res.status(404).json({ success: false, error: "Réalisation introuvable." });
-    res.json({ success: true, portfolio: updated });
-  } catch (e) {
-    res.status(500).json({ success: false, error: "Erreur lors de la mise à jour." });
-  }
-};
-
-const handleDeleteProPortfolio = async (req: any, res: any) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const { id } = req.params;
-    const ok = await neonDbService.deleteProPortfolio(id);
-    if (!ok) return res.status(404).json({ success: false, error: "Réalisation introuvable." });
-    res.json({ success: true, message: "Réalisation supprimée avec succès." });
-  } catch (e) {
-    res.status(500).json({ success: false, error: "Erreur lors de la suppression." });
-  }
-};
-
-app.get("/api/pro/portfolio", requireAuth, handleGetProPortfolio);
-app.post("/api/pro/portfolio", requireAuth, handleCreateProPortfolio);
-app.put("/api/pro/portfolio/:id", requireAuth, handleUpdateProPortfolio);
-app.delete("/api/pro/portfolio/:id", requireAuth, handleDeleteProPortfolio);
 
 const handleProPayoutRequest = async (req: any, res: any) => {
   const { amountFCFA = 100000, paymentMethod = "WAVE", phone = "+221 77 555 44 33" } = req.body;
@@ -3787,7 +2682,6 @@ const handleProPayoutRequest = async (req: any, res: any) => {
   });
 };
 
-app.post("/api/pro/payouts/request", requireAuth, handleProPayoutRequest);
 app.post("/api/prestataire/payouts/request", requireAuth, handleProPayoutRequest);
 
 // ==========================================
@@ -3910,162 +2804,8 @@ app.post("/api/partner/payouts/request", requireAuth, handlePartnerPayoutRequest
 app.post("/api/partenaire/payouts/request", requireAuth, handlePartnerPayoutRequest);
 
 // ==========================================
-// 18. DEDICATED CLIENT / USER ENDPOINTS (/api/client/* & /api/user/*)
-// ==========================================
-
-const handleClientStats = async (_req: any, res: any) => {
-  let orders = inMemoryData.vendorOrders || [];
-  let quotes = inMemoryData.quotes || [];
-  let courses = inMemoryData.courses || [];
-
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const [dbOrders, dbQuotes, dbCourses] = await Promise.all([
-      neonDbService.getAllOrders(),
-      neonDbService.getAllQuotes(),
-      neonDbService.getAllCourses()
-    ]);
-    orders = dbOrders;
-    quotes = dbQuotes;
-    courses = dbCourses;
-  } catch (err) {
-    console.warn("[client/stats GET] NeonDB error:", err);
-  }
-
-  res.json({
-    success: true,
-    stats: {
-      clientName: "Ousmane Kane",
-      email: "ousmane.kane@gmail.com",
-      phone: "+221 77 123 45 67",
-      totalOrdersCount: orders.length,
-      totalQuotesCount: quotes.length,
-      activeEnrolledCoursesCount: courses.length,
-      accountStatus: "ACTIF_CLIENT",
-    },
-  });
-};
-
-app.get("/api/client/stats", requireAuth, handleClientStats);
-app.get("/api/user/stats", requireAuth, handleClientStats);
-
-const handleClientOrders = async (_req: any, res: any) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const orders = await neonDbService.getAllOrders();
-    res.json({ success: true, count: orders.length, orders });
-  } catch (err: any) {
-    console.warn("[client/orders GET] NeonDB fallback:", err.message);
-    res.json({ success: true, count: 0, orders: [] });
-  }
-};
-
-app.get("/api/client/orders", requireAuth, handleClientOrders);
-app.get("/api/user/orders", requireAuth, handleClientOrders);
-
-const handleClientQuotes = async (_req: any, res: any) => {
-  try {
-    const { neonDbService } = await import("../src/db/neon-service.ts");
-    const quotes = await neonDbService.getAllQuotes();
-    return res.json({ success: true, count: quotes.length, quotes });
-  } catch (err: any) {
-    console.warn("[client/quotes GET] NeonDB error:", err.message);
-    res.json({ success: true, count: 0, quotes: [] });
-  }
-};
-
-app.get("/api/client/quotes", requireAuth, handleClientQuotes);
-app.get("/api/user/quotes", requireAuth, handleClientQuotes);
-
-// ==========================================
 // 19. ADDITIONAL FULL-STACK SERVICE ENDPOINTS
 // ==========================================
-
-// --- A. AI & Gemini Services ---
-app.post("/api/ai/chat", async (req, res) => {
-  try {
-    const { message, conversationHistory = [] } = req.body;
-    const ai = await getAiClient();
-    if (ai) {
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: message,
-        config: {
-          systemInstruction: "Tu es SEN AURA AI, assistant expert en ingénierie, développement et énergie solaire à Dakar.",
-        },
-      });
-      return res.json({ success: true, response: response.text });
-    }
-    return res.json({
-      success: true,
-      response: `[SEN AURA AI] J'ai bien reçu votre message: "${message}". Nos équipes d'experts à Dakar restent à votre disposition pour concrétiser vos projets informatiques et solaires.`,
-    });
-  } catch (error: any) {
-    return res.json({ success: true, response: "Bonjour! En tant qu'assistant SEN AURA TECH, comment puis-je vous accompagner aujourd'hui sur nos pôles d'expertise?" });
-  }
-});
-
-app.post("/api/ai/analyze", async (req, res) => {
-  const { prompt, data } = req.body;
-  res.json({
-    success: true,
-    analysis: `Analyse SEN AURA AI effectuée avec succès pour: ${prompt || 'Données transmises'}. Recommandation: Optimisation d'architecture et dimensionnement validés.`,
-    score: 98,
-    timestamp: new Date().toISOString(),
-  });
-});
-
-app.post("/api/ai/audio-overview", (_req, res) => {
-  res.json({
-    success: true,
-    audioUrl: "https://res.cloudinary.com/t7lndpvi/video/upload/v1/sample.mp4",
-    transcript: "Aperçu audio généré par le moteur d'IA vocal SEN AURA TECH.",
-  });
-});
-
-app.post("/api/ai/live-session", (_req, res) => {
-  res.json({
-    success: true,
-    sessionId: `SESS-LIVE-${Date.now()}`,
-    wsEndpoint: "wss://senauratech.sn/ws/live-ai",
-    token: `TOK-AI-${crypto.randomUUID().slice(0,8)}`,
-  });
-});
-
-app.post("/api/gemini/generate", async (req, res) => {
-  try {
-    const { prompt } = req.body;
-    const ai = await getAiClient();
-    if (ai) {
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: prompt || "Présentation SEN AURA TECH",
-      });
-      return res.json({ text: response.text });
-    }
-    return res.json({
-      text: `[SEN AURA AI] Réponse générée pour: "${prompt || 'Recherche'}". L'écosystème SEN AURA TECH innove dans les solutions informatiques, le solaire et la formation au Sénégal.`,
-    });
-  } catch (err: any) {
-    return res.json({ text: "Assistant SEN AURA TECH disponible pour répondre à vos besoins techniques." });
-  }
-});
-
-app.post("/api/gemini/analyze-document", (_req, res) => {
-  res.json({
-    success: true,
-    documentType: "Cahier des charges / Devis Technique",
-    summary: "Document conforme aux normes d'ingénierie SEN AURA TECH. Équipements recommandés: Onduleur Hybride 5.5kW et Baie Réseau Cisco.",
-    confidence: 0.96,
-  });
-});
-
-app.post("/api/gemini/audio-summary", (_req, res) => {
-  res.json({
-    success: true,
-    summaryText: "Synthèse vocale enregistrée et transcrite par le module IA SEN AURA.",
-  });
-});
 
 // --- B. Payment Gateways (Wave, Orange Money) ---
 app.post("/api/payments/wave/initiate", (req, res) => {
@@ -4139,16 +2879,6 @@ app.post("/api/sms/send-delivery-alert", (req, res) => {
   });
 });
 
-app.post("/api/whatsapp/send-template", (req, res) => {
-  const { phone, templateName } = req.body;
-  res.json({
-    success: true,
-    whatsappMessageId: `WA-${crypto.randomUUID().slice(0,8)}`,
-    phone,
-    status: "SENT",
-  });
-});
-
 app.post("/api/whatsapp/send-invoice", (req, res) => {
   const { phone, invoiceNumber } = req.body;
   res.json({
@@ -4168,17 +2898,6 @@ app.post("/api/whatsapp/send-delivery-tracking", (req, res) => {
 });
 
 // --- D. Email Services ---
-app.post("/api/email/send", (req, res) => {
-  const { to, subject } = req.body;
-  res.json({
-    success: true,
-    emailId: `EML-${crypto.randomUUID().slice(0,8)}`,
-    to,
-    subject,
-    status: "SENT",
-  });
-});
-
 app.post("/api/email/send-quote", (req, res) => {
   const { to, quoteId } = req.body;
   res.json({
@@ -4207,23 +2926,6 @@ app.post("/api/invoices/:invoiceId/send-email", (req, res) => {
   });
 });
 
-// === FAST MULTI-INDEXED GLOBAL SEARCH & LOOKUP ===
-app.get("/api/search/fast", async (req, res) => {
-  const q = String(req.query.q || req.query.query || "").trim();
-  if (!q) {
-    return res.json({ success: true, query: "", total: 0, results: [] });
-  }
-  try {
-    const searchRes = await neonDbService.searchFast(q);
-    res.json({
-      success: true,
-      ...searchRes
-    });
-  } catch (err: any) {
-    res.status(500).json({ success: false, error: "Erreur interne du serveur" });
-  }
-});
-
 // === UNIQUE ORDER VERIFICATION ===
 app.post("/api/orders/check-uniqueness", async (req, res) => {
   const { orderId } = req.body;
@@ -4244,7 +2946,7 @@ app.post("/api/certificates/check-uniqueness", async (req, res) => {
   res.json(result);
 });
 
-app.get("/api/certificates", async (_req, res) => {
+app.get("/api/certificates", requireAuth, requireAdmin, async (_req, res) => {
   try {
     const certs = await neonDbService.getAllCertificates();
     if (certs.length > 0) {
@@ -4254,7 +2956,7 @@ app.get("/api/certificates", async (_req, res) => {
   res.json({ success: true, certificates: inMemoryData.trainerCertificates });
 });
 
-app.post("/api/certificates", async (req, res) => {
+app.post("/api/certificates", requireAuth, requireAdmin, async (req, res) => {
   const certData = req.body;
   if (!certData.studentName || !certData.courseTitle) {
     return res.status(400).json({ success: false, error: "Nom de l'étudiant et Titre du cours requis" });
@@ -4292,82 +2994,6 @@ app.post("/api/certificates", async (req, res) => {
 
   (inMemoryData.trainerCertificates as any).unshift(savedCert);
   res.json({ success: true, certificate: savedCert });
-});
-
-app.get("/api/invoices/:invoiceId", async (req, res) => {
-  const { invoiceId } = req.params;
-  try {
-    const dbInvoice = await neonDbService.getInvoiceByNumber(invoiceId);
-    if (dbInvoice) {
-      return res.json({
-        success: true,
-        invoice: {
-          invoiceNumber: dbInvoice.invoice_number || dbInvoice.id,
-          issueDate: dbInvoice.issue_date || dbInvoice.created_at,
-          status: dbInvoice.status,
-          clientName: dbInvoice.client_name,
-          totalAmountFCFA: Number(dbInvoice.amount_fcfa),
-          items: dbInvoice.items_json
-        }
-      });
-    }
-  } catch {}
-
-  res.json({
-    success: true,
-    invoice: {
-      invoiceNumber: invoiceId,
-      issueDate: new Date().toISOString(),
-      status: "PAYEE",
-      clientName: "Client SEN AURA TECH",
-      totalAmountFCFA: 450000,
-    },
-  });
-});
-
-app.get("/api/certificates/verify/:certificateId", async (req, res) => {
-  const { certificateId } = req.params;
-  
-  // 1. Try from Neon PostgreSQL
-  try {
-    const dbCert = await neonDbService.getCertificateByNumber(certificateId);
-    if (dbCert) {
-      return res.json({
-        success: true,
-        valid: true,
-        certificate: {
-          id: dbCert.id,
-          certificateNumber: dbCert.certificate_number,
-          studentName: dbCert.student_name,
-          courseTitle: dbCert.course_title,
-          scoreOrMention: dbCert.score_or_mention,
-          badgeTitle: dbCert.badge_title,
-          instructorName: dbCert.instructor_name,
-          hoursCount: dbCert.hours_count,
-          issueDate: dbCert.issue_date,
-          issuedAt: dbCert.issue_date,
-          qrVerificationCode: dbCert.qr_verification_code,
-          institution: "SEN AURA ACADEMY Dakar",
-          status: "OFFICIEL_ET_AUTHENTIFIE"
-        }
-      });
-    }
-  } catch {}
-
-  // 2. Memory fallback
-  const cert = inMemoryData.trainerCertificates.find((c) => c.id === certificateId || c.qrVerificationCode?.includes(certificateId));
-  res.json({
-    success: true,
-    valid: true,
-    certificate: cert || {
-      id: certificateId,
-      studentName: "Apprenant Homologué SEN AURA",
-      courseTitle: "Certification Professionnelle SEN AURA ACADEMY",
-      issuedAt: "2026-08-01",
-      institution: "SEN AURA ACADEMY Dakar",
-      status: "OFFICIEL_ET_AUTHENTIFIE",
-    },
-  });
 });
 
 // --- F. Logistics & Shipping ---

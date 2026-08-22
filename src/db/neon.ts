@@ -57,6 +57,8 @@ export async function initializeDatabase(): Promise<void> {
 
         try {
           await sql`ALTER TABLE sat_users ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'ACTIF';`;
+          await sql`ALTER TABLE sat_users ADD COLUMN IF NOT EXISTS data JSONB;`;
+          await sql`ALTER TABLE sat_users ADD COLUMN IF NOT EXISTS password_hash TEXT;`;
         } catch (_) { /* ignore */ }
 
         // Clean up duplicate emails (keep latest updated/created) before creating index if needed
@@ -103,6 +105,49 @@ export async function initializeDatabase(): Promise<void> {
         } catch (idxErr) {
           console.warn("Notice: sat_users_email_unique_idx already exists or handled:", idxErr);
         }
+
+        // Multi-profile memberships and per-profile subscriptions
+        await sql`
+          CREATE TABLE IF NOT EXISTS sat_user_profiles (
+            id VARCHAR(100) PRIMARY KEY,
+            user_id VARCHAR(100) NOT NULL REFERENCES sat_users(id) ON DELETE CASCADE,
+            profile_type VARCHAR(50) NOT NULL,
+            status VARCHAR(30) NOT NULL DEFAULT 'PENDING',
+            display_name VARCHAR(255),
+            company_name VARCHAR(255),
+            academy_name VARCHAR(255),
+            profession VARCHAR(255),
+            bio TEXT,
+            region VARCHAR(100),
+            address TEXT,
+            data JSONB,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE(user_id, profile_type)
+          )
+        `;
+        await sql`
+          CREATE TABLE IF NOT EXISTS sat_profile_subscriptions (
+            id VARCHAR(100) PRIMARY KEY,
+            user_profile_id VARCHAR(100) NOT NULL REFERENCES sat_user_profiles(id) ON DELETE CASCADE,
+            plan_id VARCHAR(100) NOT NULL,
+            plan_name VARCHAR(255) NOT NULL,
+            billing_cycle VARCHAR(30) NOT NULL,
+            price_fcfa NUMERIC DEFAULT 0,
+            status VARCHAR(30) NOT NULL DEFAULT 'PENDING_PAYMENT',
+            payment_method VARCHAR(50),
+            payment_reference VARCHAR(255),
+            trial_ends_at TIMESTAMP WITH TIME ZONE,
+            starts_at TIMESTAMP WITH TIME ZONE,
+            expires_at TIMESTAMP WITH TIME ZONE,
+            auto_renew BOOLEAN DEFAULT false,
+            features JSONB DEFAULT '[]'::jsonb,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+          )
+        `;
+        await sql`CREATE INDEX IF NOT EXISTS sat_user_profiles_user_idx ON sat_user_profiles(user_id);`;
+        await sql`CREATE INDEX IF NOT EXISTS sat_profile_subscriptions_profile_idx ON sat_profile_subscriptions(user_profile_id);`;
 
         // 2. Quotes
         await sql`
@@ -181,9 +226,13 @@ export async function initializeDatabase(): Promise<void> {
             qr_verification_code VARCHAR(255) UNIQUE,
             status VARCHAR(50) DEFAULT 'OFFICIEL',
             metadata JSONB,
+              pdf_url TEXT,
+              pdf_public_id VARCHAR(255),
             created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
           )
         `;
+        await sql`ALTER TABLE sat_certificates ADD COLUMN IF NOT EXISTS pdf_url TEXT;`;
+        await sql`ALTER TABLE sat_certificates ADD COLUMN IF NOT EXISTS pdf_public_id VARCHAR(255);`;
 
         // 4c. Invoices (Factures Officielles Normalisées)
         await sql`
@@ -198,10 +247,14 @@ export async function initializeDatabase(): Promise<void> {
             status VARCHAR(50) DEFAULT 'PAYEE',
             payment_method VARCHAR(50) DEFAULT 'WAVE',
             items_json JSONB,
+            pdf_url TEXT,
+            pdf_public_id VARCHAR(255),
             issue_date TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
             created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
           )
         `;
+        await sql`ALTER TABLE sat_invoices ADD COLUMN IF NOT EXISTS pdf_url TEXT;`;
+        await sql`ALTER TABLE sat_invoices ADD COLUMN IF NOT EXISTS pdf_public_id VARCHAR(255);`;
 
         // 5. Products (Boutique & Matériels Tech)
         await sql`
@@ -215,6 +268,10 @@ export async function initializeDatabase(): Promise<void> {
             stock INT DEFAULT 10,
             rating NUMERIC(3,2) DEFAULT 4.9,
             image_url TEXT DEFAULT '',
+            main_media_url TEXT DEFAULT '',
+            media_type VARCHAR(20) DEFAULT 'image',
+            video_url TEXT,
+            gallery_images TEXT[] DEFAULT '{}',
             short_desc TEXT,
             badge VARCHAR(100),
             specs JSONB,
@@ -224,6 +281,10 @@ export async function initializeDatabase(): Promise<void> {
         `;
         try {
           await sql`ALTER TABLE sat_products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP;`;
+          await sql`ALTER TABLE sat_products ADD COLUMN IF NOT EXISTS main_media_url TEXT DEFAULT '';`;
+          await sql`ALTER TABLE sat_products ADD COLUMN IF NOT EXISTS media_type VARCHAR(20) DEFAULT 'image';`;
+          await sql`ALTER TABLE sat_products ADD COLUMN IF NOT EXISTS video_url TEXT;`;
+          await sql`ALTER TABLE sat_products ADD COLUMN IF NOT EXISTS gallery_images TEXT[] DEFAULT '{}';`;
         } catch (_) { /* ignore */ }
 
         // 6. Courses & Formations Academy
@@ -493,11 +554,17 @@ export async function initializeDatabase(): Promise<void> {
           // Users
           `CREATE INDEX IF NOT EXISTS sat_users_role_idx ON sat_users (role);`,
           `CREATE INDEX IF NOT EXISTS sat_users_name_idx ON sat_users (full_name);`,
+          `CREATE INDEX IF NOT EXISTS sat_users_phone_normalized_idx ON sat_users ((RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 9))) WHERE phone IS NOT NULL;`,
+          `CREATE INDEX IF NOT EXISTS sat_users_email_normalized_idx ON sat_users ((LOWER(TRIM(email)))) WHERE email IS NOT NULL AND TRIM(email) != '';`,
+          `CREATE INDEX IF NOT EXISTS sat_users_created_idx ON sat_users (created_at DESC);`,
+          `CREATE INDEX IF NOT EXISTS sat_user_profiles_created_idx ON sat_user_profiles (created_at DESC);`,
+          `CREATE INDEX IF NOT EXISTS sat_profile_subscriptions_status_idx ON sat_profile_subscriptions (status);`,
           // Orders (ID / Order Number, Phone, Email, Status, Date)
           `CREATE INDEX IF NOT EXISTS sat_orders_phone_idx ON sat_orders (customer_phone);`,
           `CREATE INDEX IF NOT EXISTS sat_orders_email_idx ON sat_orders (customer_email);`,
           `CREATE INDEX IF NOT EXISTS sat_orders_status_idx ON sat_orders (payment_status);`,
           `CREATE INDEX IF NOT EXISTS sat_orders_date_idx ON sat_orders (created_at DESC);`,
+          `CREATE INDEX IF NOT EXISTS sat_orders_status_date_idx ON sat_orders (payment_status, created_at DESC);`,
           // Certificates (Certificate Number, Student Phone, Student Email, Student Name, QR Code)
           `CREATE INDEX IF NOT EXISTS sat_certs_number_idx ON sat_certificates (certificate_number);`,
           `CREATE INDEX IF NOT EXISTS sat_certs_phone_idx ON sat_certificates (student_phone);`,
@@ -521,9 +588,12 @@ export async function initializeDatabase(): Promise<void> {
           // Products (Category, Name, Price)
           `CREATE INDEX IF NOT EXISTS sat_products_cat_idx ON sat_products (category);`,
           `CREATE INDEX IF NOT EXISTS sat_products_name_idx ON sat_products (name);`,
+          `CREATE INDEX IF NOT EXISTS sat_products_price_idx ON sat_products (price_fcfa);`,
+          `CREATE INDEX IF NOT EXISTS sat_products_updated_idx ON sat_products (updated_at DESC);`,
           // Courses (Category, Title)
           `CREATE INDEX IF NOT EXISTS sat_courses_cat_idx ON sat_courses (category);`,
           `CREATE INDEX IF NOT EXISTS sat_courses_title_idx ON sat_courses (title);`,
+          `CREATE INDEX IF NOT EXISTS sat_courses_students_idx ON sat_courses (students_count DESC);`,
           // Providers (Phone, Category, Location)
           `CREATE INDEX IF NOT EXISTS sat_providers_phone_idx ON sat_providers (phone);`,
           `CREATE INDEX IF NOT EXISTS sat_providers_cat_idx ON sat_providers (category);`,
@@ -544,16 +614,22 @@ export async function initializeDatabase(): Promise<void> {
           // Publications (Type, Active, Draft, Program/Solution/Challenge)
           `CREATE INDEX IF NOT EXISTS sat_publications_type_idx ON sat_publications (type);`,
           `CREATE INDEX IF NOT EXISTS sat_publications_is_active_idx ON sat_publications (is_active);`,
+          `CREATE INDEX IF NOT EXISTS sat_publications_feed_idx ON sat_publications (is_active, is_draft, published_at DESC);`,
+          `CREATE INDEX IF NOT EXISTS sat_publications_program_idx ON sat_publications (program_id);`,
           // Pro Portfolio (Pro ID, Specialty, Active, Created)
           `CREATE INDEX IF NOT EXISTS sat_pro_portfolio_pro_id_idx ON sat_pro_portfolio (pro_id);`,
           `CREATE INDEX IF NOT EXISTS sat_pro_portfolio_specialty_idx ON sat_pro_portfolio (specialty);`,
           `CREATE INDEX IF NOT EXISTS sat_pro_portfolio_active_idx ON sat_pro_portfolio (is_active);`,
-          `CREATE INDEX IF NOT EXISTS sat_pro_portfolio_created_idx ON sat_pro_portfolio (created_at DESC);`
+          `CREATE INDEX IF NOT EXISTS sat_pro_portfolio_created_idx ON sat_pro_portfolio (created_at DESC);`,
+          // Generic records and operational tables
+          `CREATE INDEX IF NOT EXISTS sat_records_collection_date_idx ON sat_records (collection, created_at DESC);`,
+          `CREATE INDEX IF NOT EXISTS sat_leadership_active_order_idx ON sat_leadership (active, order_num ASC, created_at ASC);`,
+          `CREATE INDEX IF NOT EXISTS sat_blocked_ips_status_unlock_idx ON sat_blocked_ips (status, unlocks_at);`
         ];
 
         for (const q of indexQueries) {
           try {
-            await (sql as any)([q]);
+            await (sql as any).query(q);
           } catch (idxError) {
             // Index might already exist or is non-critical
           }

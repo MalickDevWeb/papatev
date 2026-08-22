@@ -243,7 +243,7 @@ export const VendorProductMediaModal: React.FC<VendorProductMediaModalProps> = (
 
               <a
                 href={`https://wa.me/221705334611?text=${encodeURIComponent(`Bonjour SEN AURA TECH, je souhaite commander l'article "${product.name}" au prix de ${product.priceFCFA} FCFA.`)}`}
-                target="_blank"
+                target="_blank" rel="noopener noreferrer"
                 rel="noreferrer"
                 className="w-full py-2.5 rounded-2xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 font-bold text-xs transition-all flex items-center justify-center gap-2"
               >

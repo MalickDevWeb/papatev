@@ -100,7 +100,7 @@ export const CommunitySection: React.FC<CommunitySectionProps> = ({ onNavigate }
           <div className="flex flex-col sm:flex-row items-center gap-3 w-full lg:w-auto shrink-0">
             <a
               href={whatsappGroupLink}
-              target="_blank"
+              target="_blank" rel="noopener noreferrer"
               rel="noopener noreferrer"
               className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition-all hover:scale-105"
             >
@@ -172,7 +172,7 @@ export const CommunitySection: React.FC<CommunitySectionProps> = ({ onNavigate }
             </a>
             <a
               href="https://wa.me/221705334611"
-              target="_blank"
+              target="_blank" rel="noopener noreferrer"
               rel="noreferrer"
               className="px-4 py-3 rounded-xl bg-emerald-950/40 border border-emerald-700/60 hover:border-emerald-400 text-emerald-300 font-bold text-xs flex items-center gap-2 transition-colors"
             >

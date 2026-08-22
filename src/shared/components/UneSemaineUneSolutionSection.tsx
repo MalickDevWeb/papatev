@@ -107,7 +107,7 @@ export const DEFAULT_WEEKLY_SOLUTIONS: ShowcaseProgramItem[] = [
     status: "LIVRÉ & OPÉRATIONNEL",
     impactMetric: "94% de gain de temps sur la conformité",
     demoUrl: "https://senauratech.sn/solutions/sen-copilot-ia",
-    image: "https://images.unsplash.com/photo-1677442136019-21780efad99a?w=800&auto=format&fit=crop&q=80",
+    image: "https://res.cloudinary.com/senauratech/image/upload/v1720000000/sen_aura_tech/course_gemini_ai_masterclass.png",
     githubOpenSource: true,
     active: true,
     isPublished: true,
@@ -561,7 +561,7 @@ export const UneSemaineUneSolutionSection: React.FC<UneSemaineUneSolutionSection
                   {selectedSolution.demoUrl && (
                     <a
                       href={selectedSolution.demoUrl}
-                      target="_blank"
+                      target="_blank" rel="noopener noreferrer"
                       rel="noreferrer"
                       className="px-3.5 py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-sky-400 hover:text-sky-300 font-bold text-xs flex items-center gap-1.5 transition-all border border-slate-700 cursor-pointer"
                     >

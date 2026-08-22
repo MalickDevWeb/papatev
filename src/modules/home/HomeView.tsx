@@ -368,6 +368,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <img
                               src={pro.avatar}
                               alt={pro.fullName}
+                              loading="lazy"
+                              decoding="async"
                               className="w-12 h-12 rounded-full object-cover border-2 border-amber-500/40 shadow-sm"
                               referrerPolicy="no-referrer"
                             />
@@ -412,6 +414,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               <img
                                 src={pro.avatar}
                                 alt={pro.fullName}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-14 h-14 rounded-full object-cover border-2 border-amber-500/40 shadow-sm"
                                 referrerPolicy="no-referrer"
                               />
@@ -463,6 +467,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <img
                               src={pro.avatar}
                               alt={pro.fullName}
+                              loading="lazy"
+                              decoding="async"
                               className="w-12 h-12 sm:w-14 sm:h-14 rounded-full object-cover border-2 border-amber-500/40 shadow-sm"
                               referrerPolicy="no-referrer"
                             />
@@ -555,6 +561,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           <img
                             src={prod.image}
                             alt={prod.name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover"
                             referrerPolicy="no-referrer"
                             onError={(e) => {
@@ -604,6 +612,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <img
                               src={prod.image}
                               alt={prod.name}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
                               referrerPolicy="no-referrer"
                               onError={(e) => {
@@ -655,6 +665,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           <img
                             src={prod.image}
                             alt={prod.name}
+                            loading="lazy"
+                            decoding="async"
                             className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
                             referrerPolicy="no-referrer"
                             onError={(e) => {
@@ -752,6 +764,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <img
                               src={course.thumbnail}
                               alt={course.title}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                               referrerPolicy="no-referrer"
                             />
@@ -786,6 +800,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                               <img
                                 src={course.thumbnail}
                                 alt={course.title}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                 referrerPolicy="no-referrer"
                               />
@@ -817,6 +833,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             <img
                               src={course.thumbnail}
                               alt={course.title}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                               referrerPolicy="no-referrer"
                             />

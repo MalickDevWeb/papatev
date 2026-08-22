@@ -1,5 +1,6 @@
 import { sql, initializeDatabase } from "./neon.ts";
 import { QuoteRequestDTO, BookingDTO, OrderDTO, UserDTO } from "../shared/contracts/types";
+import crypto from "crypto";
 
 export const neonDbService = {
   // Helper to ensure database is ready
@@ -39,7 +40,7 @@ export const neonDbService = {
       if (normalizedPhone) {
         const phoneResult = await sql`
           SELECT * FROM sat_users 
-          WHERE REGEXP_REPLACE(phone, '[^0-9]', '') LIKE '%' || ${normalizedPhone}
+          WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 9) = ${normalizedPhone}
           ${excludeUserId ? sql`AND id != ${excludeUserId}` : sql``}
           LIMIT 1;
         `;
@@ -125,9 +126,123 @@ export const neonDbService = {
     }
   },
 
+  async getUserProfiles(userId: string) {
+    try {
+      await this.ensureDb();
+      return await sql`
+        SELECT p.*, COALESCE(
+          json_agg(to_jsonb(s) ORDER BY s.created_at DESC) FILTER (WHERE s.id IS NOT NULL),
+          '[]'::json
+        ) AS subscriptions
+        FROM sat_user_profiles p
+        LEFT JOIN sat_profile_subscriptions s ON s.user_profile_id = p.id
+        WHERE p.user_id = ${userId}
+        GROUP BY p.id
+        ORDER BY p.created_at ASC;
+      `;
+    } catch (e) {
+      console.error("Neon getUserProfiles error:", e);
+      return [];
+    }
+  },
+
+  async getAllUserProfiles() {
+    try {
+      await this.ensureDb();
+      return await sql`
+        SELECT p.*, u.full_name, u.email, u.phone,
+          COALESCE(
+            json_agg(to_jsonb(s) ORDER BY s.created_at DESC) FILTER (WHERE s.id IS NOT NULL),
+            '[]'::json
+          ) AS subscriptions
+        FROM sat_user_profiles p
+        JOIN sat_users u ON u.id = p.user_id
+        LEFT JOIN sat_profile_subscriptions s ON s.user_profile_id = p.id
+        GROUP BY p.id, u.id
+        ORDER BY p.created_at DESC;
+      `;
+    } catch (e) {
+      console.error("Neon getAllUserProfiles error:", e);
+      return [];
+    }
+  },
+
+  async upsertUserProfile(userId: string, profile: Record<string, any>, subscription: Record<string, any>) {
+    await this.ensureDb();
+    const profileId = profile.id || `profile-${userId}-${profile.profileType}`;
+    const subscriptionId = subscription.id || `subscription-${profileId}`;
+    const profileRows = await sql`
+      INSERT INTO sat_user_profiles (
+        id, user_id, profile_type, status, display_name, company_name,
+        academy_name, profession, bio, region, address, data, updated_at
+      ) VALUES (
+        ${profileId}, ${userId}, ${profile.profileType}, ${profile.status || "PENDING"},
+        ${profile.displayName || null}, ${profile.companyOrBoutiqueName || null},
+        ${profile.academyName || null}, ${profile.professionOrCategory || null},
+        ${profile.bioOrDescription || null}, ${profile.region || "Dakar"},
+        ${profile.address || null}, ${JSON.stringify(profile.data || {})}, NOW()
+      )
+      ON CONFLICT (user_id, profile_type) DO UPDATE SET
+        status = EXCLUDED.status, display_name = EXCLUDED.display_name,
+        company_name = EXCLUDED.company_name, academy_name = EXCLUDED.academy_name,
+        profession = EXCLUDED.profession, bio = EXCLUDED.bio,
+        region = EXCLUDED.region, address = EXCLUDED.address,
+        data = EXCLUDED.data, updated_at = NOW()
+      RETURNING *;
+    `;
+    const savedProfile = profileRows[0];
+    const subscriptionRows = await sql`
+      INSERT INTO sat_profile_subscriptions (
+        id, user_profile_id, plan_id, plan_name, billing_cycle, price_fcfa,
+        status, payment_method, payment_reference, trial_ends_at, starts_at,
+        expires_at, auto_renew, features, updated_at
+      ) VALUES (
+        ${subscriptionId}, ${savedProfile.id}, ${subscription.planId}, ${subscription.planName},
+        ${subscription.billingCycle}, ${subscription.priceFCFA || 0}, ${subscription.status || "PENDING_PAYMENT"},
+        ${subscription.paymentMethod || null}, ${subscription.paymentReference || null},
+        ${subscription.trialEndsAt || null}, ${subscription.startsAt || null}, ${subscription.expiresAt || null},
+        ${subscription.autoRenew || false}, ${JSON.stringify(subscription.features || [])}, NOW()
+      )
+      ON CONFLICT (id) DO UPDATE SET
+        status = EXCLUDED.status, payment_method = EXCLUDED.payment_method,
+        payment_reference = EXCLUDED.payment_reference, trial_ends_at = EXCLUDED.trial_ends_at,
+        starts_at = EXCLUDED.starts_at, expires_at = EXCLUDED.expires_at,
+        auto_renew = EXCLUDED.auto_renew, features = EXCLUDED.features, updated_at = NOW()
+      RETURNING *;
+    `;
+    return { profile: savedProfile, subscription: subscriptionRows[0] };
+  },
+
+  async setProfileSubscriptionStatus(profileId: string, status: string, reviewerId?: string) {
+    await this.ensureDb();
+    const profileStatus = status === "ACTIVE" ? "ACTIVE" : status === "SUSPENDED" ? "SUSPENDED" : "PENDING";
+    const rows = await sql`
+      UPDATE sat_user_profiles SET status = ${profileStatus}, updated_at = NOW()
+      WHERE id = ${profileId} RETURNING *;
+    `;
+    if (!rows.length) return null;
+    await sql`
+      UPDATE sat_profile_subscriptions
+      SET status = ${status === "ACTIVE" ? "ACTIVE" : status === "SUSPENDED" ? "EXPIRED" : "PENDING_PAYMENT"},
+          starts_at = CASE WHEN ${status} = 'ACTIVE' THEN COALESCE(starts_at, NOW()) ELSE starts_at END,
+          updated_at = NOW()
+      WHERE user_profile_id = ${profileId};
+    `;
+    return { ...rows[0], reviewedBy: reviewerId || null };
+  },
+
+  async deleteUserProfile(profileId: string) {
+    await this.ensureDb();
+    const rows = await sql`DELETE FROM sat_user_profiles WHERE id = ${profileId} RETURNING id;`;
+    return rows.length > 0;
+  },
+
   async upsertUser(user: UserDTO, pin: string = "1234") {
     try {
       await this.ensureDb();
+      const pinHash = pin.includes(":")
+        ? pin
+        : `${(() => { const salt = crypto.randomBytes(16).toString("hex"); return `${salt}:${crypto.scryptSync(pin, salt, 64, { N: 16384, r: 8, p: 1 }).toString("hex")}`; })()}`;
       
       // Vérification préalable d'unicité côté base de données avant insertion
       if (user.phone || user.email) {
@@ -140,7 +255,7 @@ export const neonDbService = {
 
       const result = await sql`
         INSERT INTO sat_users (id, full_name, email, phone, role, region, pin, verified, data, password_hash, updated_at)
-        VALUES (${user.id}, ${user.fullName}, ${user.email || ""}, ${user.phone}, ${user.role}, ${user.region || "Dakar"}, ${pin}, ${user.verified || false}, ${JSON.stringify(user as any)}, ${(user as any).passwordHash || null}, NOW())
+        VALUES (${user.id}, ${user.fullName}, ${user.email || ""}, ${user.phone}, ${user.role}, ${user.region || "Dakar"}, ${pinHash}, ${user.verified || false}, ${JSON.stringify(user as any)}, ${(user as any).passwordHash || null}, NOW())
         ON CONFLICT (phone) DO UPDATE SET
           full_name = EXCLUDED.full_name,
           email = EXCLUDED.email,
@@ -166,7 +281,7 @@ export const neonDbService = {
       if (!normalizedPhone) return null;
       const result = await sql`
         SELECT * FROM sat_users 
-        WHERE REGEXP_REPLACE(phone, '[^0-9]', '') LIKE '%' || ${normalizedPhone}
+        WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 9) = ${normalizedPhone}
         LIMIT 1;
       `;
       return result[0] || null;
@@ -174,6 +289,22 @@ export const neonDbService = {
       console.error("Neon getUserByPhone error:", e);
       return null;
     }
+  },
+
+  async getUserById(id: string) {
+    await this.ensureDb();
+    const rows = await sql`SELECT * FROM sat_users WHERE id = ${id} LIMIT 1;`;
+    return rows[0] || null;
+  },
+
+  async updateUserPinHash(userId: string, pinHash: string) {
+    await this.ensureDb();
+    const rows = await sql`
+      UPDATE sat_users SET pin = ${pinHash}, updated_at = NOW()
+      WHERE id = ${userId}
+      RETURNING id;
+    `;
+    return rows.length > 0;
   },
 
   async getAllUsers() {
@@ -596,6 +727,17 @@ export const neonDbService = {
     }
   },
 
+  async archiveCertificatePdf(idOrNumber: string, url: string, publicId: string | null) {
+    await this.ensureDb();
+    const rows = await sql`
+      UPDATE sat_certificates
+      SET pdf_url = ${url}, pdf_public_id = ${publicId}
+      WHERE id = ${idOrNumber} OR certificate_number = ${idOrNumber}
+      RETURNING id;
+    `;
+    return rows.length > 0;
+  },
+
   // === 4C. FACTURES OFFICIELLES (UNICITÉ & ARCHIVAGE) ===
   async saveInvoice(inv: {
     id: string;
@@ -632,6 +774,17 @@ export const neonDbService = {
       console.error("Neon saveInvoice error:", e);
       return null;
     }
+  },
+
+  async archiveInvoicePdf(idOrNumber: string, url: string, publicId: string | null) {
+    await this.ensureDb();
+    const rows = await sql`
+      UPDATE sat_invoices
+      SET pdf_url = ${url}, pdf_public_id = ${publicId}
+      WHERE id = ${idOrNumber} OR invoice_number = ${idOrNumber}
+      RETURNING id;
+    `;
+    return rows.length > 0;
   },
 
   async getInvoiceByNumber(numberOrId: string) {
@@ -750,14 +903,21 @@ export const neonDbService = {
       return rows.map((r: any) => ({
         id: r.id,
         name: r.name,
+        title: r.name,
         category: r.category,
         brand: r.brand,
         priceFCFA: Number(r.price_fcfa) || 0,
         oldPriceFCFA: r.old_price_fcfa ? Number(r.old_price_fcfa) : undefined,
         stock: r.stock,
         rating: Number(r.rating) || 4.9,
-        imageUrl: r.image_url,
+        imageUrl: r.image_url || "",
+        image: r.image_url || "",
+        mainMediaUrl: r.main_media_url || r.image_url || "",
+        mediaType: r.media_type || "image",
+        videoUrl: r.video_url || undefined,
+        galleryImages: Array.isArray(r.gallery_images) ? r.gallery_images : [],
         shortDesc: r.short_desc,
+        description: r.short_desc,
         badge: r.badge,
         specs: r.specs,
       }));
@@ -771,6 +931,10 @@ export const neonDbService = {
     try {
       await this.ensureDb();
       const imageUrl = p.imageUrl || p.image_url || p.image || "https://images.unsplash.com/photo-1588872657578-7efd1f1555ed?w=800&auto=format&fit=crop&q=80";
+      const mainMediaUrl = p.mainMediaUrl || p.main_media_url || imageUrl;
+      const mediaType = p.mediaType || p.media_type || "image";
+      const videoUrl = p.videoUrl || p.video_url || null;
+      const galleryImages = Array.isArray(p.galleryImages || p.gallery_images) ? (p.galleryImages || p.gallery_images).slice(0, 10) : [];
       const name = p.name || p.title || "Produit SEN AURA";
       const category = p.category || "Matériels Tech";
       const brand = p.brand || "SEN AURA";
@@ -783,7 +947,7 @@ export const neonDbService = {
       const specs = p.specs || {};
 
       const result = await sql`
-        INSERT INTO sat_products (id, name, category, brand, price_fcfa, old_price_fcfa, stock, rating, image_url, short_desc, badge, specs)
+        INSERT INTO sat_products (id, name, category, brand, price_fcfa, old_price_fcfa, stock, rating, image_url, main_media_url, media_type, video_url, gallery_images, short_desc, badge, specs)
         VALUES (
           ${p.id},
           ${name},
@@ -794,6 +958,10 @@ export const neonDbService = {
           ${stock},
           ${rating},
           ${imageUrl},
+          ${mainMediaUrl},
+          ${mediaType},
+          ${videoUrl},
+          ${galleryImages},
           ${shortDesc},
           ${badge},
           ${JSON.stringify(specs)}
@@ -805,6 +973,10 @@ export const neonDbService = {
           price_fcfa = EXCLUDED.price_fcfa,
           stock = EXCLUDED.stock,
           image_url = EXCLUDED.image_url,
+          main_media_url = EXCLUDED.main_media_url,
+          media_type = EXCLUDED.media_type,
+          video_url = EXCLUDED.video_url,
+          gallery_images = EXCLUDED.gallery_images,
           short_desc = EXCLUDED.short_desc,
           badge = EXCLUDED.badge,
           specs = EXCLUDED.specs
@@ -845,6 +1017,10 @@ export const neonDbService = {
       const shortDesc = updates.shortDesc !== undefined ? updates.shortDesc : (updates.short_desc !== undefined ? updates.short_desc : (updates.description !== undefined ? updates.description : e.short_desc));
       const badge = updates.badge !== undefined ? updates.badge : e.badge;
       const imageUrl = updates.imageUrl !== undefined ? updates.imageUrl : (updates.image_url !== undefined ? updates.image_url : (updates.image !== undefined ? updates.image : e.image_url));
+      const mainMediaUrl = updates.mainMediaUrl !== undefined ? updates.mainMediaUrl : (updates.main_media_url !== undefined ? updates.main_media_url : (e.main_media_url || imageUrl));
+      const mediaType = updates.mediaType !== undefined ? updates.mediaType : (updates.media_type !== undefined ? updates.media_type : (e.media_type || "image"));
+      const videoUrl = updates.videoUrl !== undefined ? updates.videoUrl : (updates.video_url !== undefined ? updates.video_url : e.video_url);
+      const galleryImages = updates.galleryImages !== undefined ? (Array.isArray(updates.galleryImages) ? updates.galleryImages.slice(0, 10) : []) : (e.gallery_images || []);
       
       const existingSpecs = (e.specs && typeof e.specs === 'object') ? e.specs : {};
       const specs = updates.specs !== undefined ? { ...existingSpecs, ...updates.specs } : existingSpecs;
@@ -861,6 +1037,10 @@ export const neonDbService = {
           short_desc = ${shortDesc},
           badge = ${badge},
           image_url = ${imageUrl},
+          main_media_url = ${mainMediaUrl},
+          media_type = ${mediaType},
+          video_url = ${videoUrl},
+          gallery_images = ${galleryImages},
           specs = ${JSON.stringify(specs)},
           updated_at = NOW()
         WHERE id = ${id}
@@ -2110,7 +2290,7 @@ export const neonDbService = {
       const status = await this.getSecurityStatus(ip);
       const newAttempts = status.attempts + 1;
       let newStatus = 'WARNING';
-      let unlocksAt = null;
+      let unlocksAt: string | null = null;
 
       if (newAttempts >= maxAttempts) {
         newStatus = 'BLOCKED';

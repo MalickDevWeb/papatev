@@ -78,7 +78,7 @@
     <changefreq>daily</changefreq>
     <priority>0.95</priority>
     <image:image>
-      <image:loc>https://images.unsplash.com/photo-1677442136019-21780efad99a?w=800&amp;auto=format&amp;fit=crop&amp;q=80</image:loc>
+      <image:loc>https://res.cloudinary.com/senauratech/image/upload/v1720000000/sen_aura_tech/course_gemini_ai_masterclass.png</image:loc>
       <image:title>SEN AURA Academy - Formations Certifiantes au Sénégal</image:title>
       <image:caption>Formations en Développement Web, IA Générative Gemini, Cybersécurité et Vidéosurveillance</image:caption>
     </image:image>

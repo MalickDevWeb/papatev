@@ -1,10 +1,8 @@
-// Removed Firebase Firestore imports
-// import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
-// import { db } from "../database/firebase";
 import { UserRole, ProAccountStatus } from "../shared/contracts/types";
-import { authFetch } from "../lib/authFetch";
+import { authFetch, setAuthToken } from "../lib/authFetch";
 
 export interface UserAccountSecurity {
+  id?: string;
   phone: string;
   cleanPhone: string;
   email?: string;
@@ -78,39 +76,10 @@ export class SecurityPinService {
   }> {
     const cleanPhone = this.sanitizePhone(params.phone);
     const cleanEmail = params.email ? params.email.trim().toLowerCase() : "";
-    const excludeCleanPhone = params.excludePhone ? this.sanitizePhone(params.excludePhone) : "";
-
     let isPhoneTaken = false;
     let isEmailTaken = false;
 
-    // 1. Vérification dans le Cache LocalStorage
-    try {
-      if (typeof window !== "undefined" && window.localStorage) {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && key.startsWith("sat_user_sec_")) {
-            const storedPhoneKey = key.replace("sat_user_sec_", "");
-            if (excludeCleanPhone && storedPhoneKey === excludeCleanPhone) continue;
-
-            const val = localStorage.getItem(key);
-            if (val) {
-              const acc = JSON.parse(val) as UserAccountSecurity;
-              if (cleanPhone && (acc.cleanPhone === cleanPhone || storedPhoneKey === cleanPhone)) {
-                isPhoneTaken = true;
-              }
-              if (cleanEmail && acc.email && acc.email.trim().toLowerCase() === cleanEmail) {
-                isEmailTaken = true;
-              }
-            }
-          }
-        }
-      }
-    } catch {}
-
-    // 2. Vérification dans Firestore (user_security_accounts) - REMOVED
-    // Try block removed to disconnect Firebase.
-
-    // 3. Vérification via l'API Backend & Neon PostgreSQL
+    // Vérification via l'API Backend & Neon PostgreSQL
     try {
       const response = await authFetch("/api/auth/check-uniqueness", {
         method: "POST",
@@ -169,19 +138,7 @@ export class SecurityPinService {
   static async checkAccountExists(phone: string): Promise<{ exists: boolean; account?: UserAccountSecurity }> {
     const cleanPhone = this.sanitizePhone(phone);
     if (!cleanPhone) return { exists: false };
-
-    // 1. Check local storage cache
-    try {
-      const localData = localStorage.getItem(`sat_user_sec_${cleanPhone}`);
-      if (localData) {
-        const parsed = JSON.parse(localData) as UserAccountSecurity;
-        return { exists: true, account: parsed };
-      }
-    } catch {}
-
-    // 2. Check Firestore - REMOVED
-    // Try block removed to disconnect Firebase.
-
+    // Les comptes ne sont jamais mis en cache côté application.
     return { exists: false };
   }
 
@@ -277,13 +234,7 @@ export class SecurityPinService {
       proFreeTrialActive,
     };
 
-    // Save locally
-    try {
-      localStorage.setItem(`sat_user_sec_${cleanPhone}`, JSON.stringify(account));
-    } catch {}
-
     // Save in Firestore - REMOVED
-    // Try block removed to disconnect Firebase.
 
     // Sync in Neon PostgreSQL Database
     try {
@@ -317,7 +268,6 @@ export class SecurityPinService {
    * Active l'offre de gratuité de bienvenue pour un prestataire pro
    */
   static async activateProFreeTrial(phone: string): Promise<{ success: boolean; account?: UserAccountSecurity }> {
-    const cleanPhone = this.sanitizePhone(phone);
     const expDate = new Date();
     expDate.setDate(expDate.getDate() + 30);
     const trialExpiresAt = expDate.toISOString();
@@ -331,16 +281,7 @@ export class SecurityPinService {
 
     // Firestore Update - REMOVED
 
-    let updatedAccount: UserAccountSecurity | undefined;
-    try {
-      const local = localStorage.getItem(`sat_user_sec_${cleanPhone}`);
-      if (local) {
-        updatedAccount = { ...JSON.parse(local), ...partialUpdate };
-        localStorage.setItem(`sat_user_sec_${cleanPhone}`, JSON.stringify(updatedAccount));
-      }
-    } catch {}
-
-    return { success: true, account: updatedAccount };
+    return { success: true };
   }
 
   /**
@@ -356,22 +297,7 @@ export class SecurityPinService {
   }): Promise<{ success: boolean; account?: UserAccountSecurity }> {
     const cleanPhone = this.sanitizePhone(params.phone);
     const isActive = params.status === "ACTIVE";
-    const partialUpdate = {
-      proStatus: (isActive ? "ACTIF_ABONNE" : "EN_ATTENTE") as ProAccountStatus,
-      proApproved: isActive,
-    };
-
     // 1. Update Firestore - REMOVED
-
-    // 2. Update LocalStorage cache
-    let updatedAccount: UserAccountSecurity | undefined;
-    try {
-      const local = localStorage.getItem(`sat_user_sec_${cleanPhone}`);
-      if (local) {
-        updatedAccount = { ...JSON.parse(local), ...partialUpdate };
-        localStorage.setItem(`sat_user_sec_${cleanPhone}`, JSON.stringify(updatedAccount));
-      }
-    } catch {}
 
     const roleLabel =
       params.role === "FORMATEUR"
@@ -442,7 +368,7 @@ export class SecurityPinService {
       }).catch(() => null);
     } catch {}
 
-    return { success: true, account: updatedAccount };
+    return { success: true };
   }
 
   /**
@@ -478,37 +404,17 @@ export class SecurityPinService {
     }
 
     // 1. Appel sécurisé à l'API Backend pour valider via NeonDB
-    let backendWasReachable = false;
     try {
       const response = await authFetch("/api/auth/verify-pin", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ phone: cleanPhone, pin })
       });
-      backendWasReachable = true;
       const data = await response.json();
       
       if (data.success && data.account) {
-        if (data.token) {
-          try {
-            localStorage.setItem("senaura_auth_token", data.token);
-          } catch {}
-        }
-
-        // Enregistrer/Mettre à jour le cache local avec le PIN hashé pour la persistance PWA
-        const hashedPin = await hashPin(pin);
-        const accountToCache: UserAccountSecurity = {
-          ...data.account,
-          pinHash: hashedPin,
-          createdAt: data.account.createdAt || new Date().toISOString(),
-          lastLoginAt: new Date().toISOString(),
-          failedAttempts: 0,
-          lockedUntil: null
-        };
-        try {
-          localStorage.setItem(`sat_user_sec_${cleanPhone}`, JSON.stringify(accountToCache));
-        } catch {}
-        return { success: true, account: accountToCache };
+        setAuthToken(data.token || null);
+        return { success: true, account: data.account };
       }
 
       if (response.status === 401) {
@@ -527,59 +433,9 @@ export class SecurityPinService {
         error: data.error || "Impossible de vérifier ce compte pour le moment. Réessayez dans quelques instants.",
       };
     } catch (err: any) {
-      if (backendWasReachable) {
-        return {
-          success: false,
-          error: "Le service de connexion est momentanément indisponible. Veuillez réessayer dans quelques instants.",
-        };
-      }
-      console.warn("Backend auth failed, falling back to local storage...", err?.message);
+      console.warn("Backend auth failed:", err?.message);
     }
-
-    // 2. Fallback: Vérification Locale PWA (Mode hors-ligne)
-    const { exists, account } = await this.checkAccountExists(cleanPhone);
-    if (!exists || !account) {
-      return {
-        success: false,
-        error: "Connexion au serveur impossible. Ce compte existe peut-être dans la base, mais il n'est pas disponible en cache local sur cet appareil.",
-      };
-    }
-
-    const now = Date.now();
-    if (account.lockedUntil && account.lockedUntil > now) {
-      const remainingSeconds = Math.ceil((account.lockedUntil - now) / 1000);
-      return {
-        success: false,
-        locked: true,
-        error: `Compte verrouillé. Réessayez dans ${remainingSeconds} secondes.`,
-      };
-    }
-
-    const providedHash = await hashPin(pin);
-    if (providedHash === account.pinHash) {
-      account.failedAttempts = 0;
-      account.lockedUntil = null;
-      account.lastLoginAt = new Date().toISOString();
-      try {
-        localStorage.setItem(`sat_user_sec_${cleanPhone}`, JSON.stringify(account));
-      } catch {}
-      return { success: true, account };
-    }
-
-    account.failedAttempts = (account.failedAttempts || 0) + 1;
-    let errorMsg = `Code PIN incorrect.`;
-    if (account.failedAttempts >= 5) {
-      account.lockedUntil = Date.now() + 60 * 1000;
-      errorMsg = "Compte verrouillé pour 1 minute.";
-    } else {
-      errorMsg = `Code PIN incorrect. Plus que ${5 - account.failedAttempts} tentative(s).`;
-    }
-
-    try {
-      localStorage.setItem(`sat_user_sec_${cleanPhone}`, JSON.stringify(account));
-    } catch {}
-
-    return { success: false, error: errorMsg };
+    return { success: false, error: "Le service de connexion est momentanément indisponible. Réessayez dans quelques instants." };
   }
 
   /**
@@ -591,25 +447,18 @@ export class SecurityPinService {
       return { success: false, error: "L'ancien code PIN est incorrect." };
     }
 
-    const cleanPhone = this.sanitizePhone(phone);
-    const newHash = await hashPin(newPin);
-
-    try {
-      const { account } = await this.checkAccountExists(cleanPhone);
-      if (account) {
-        account.pinHash = newHash;
-        localStorage.setItem(`sat_user_sec_${cleanPhone}`, JSON.stringify(account));
-        // Firestore update removed
-      }
-      return { success: true };
-    } catch (e) {
-      return { success: false, error: "Erreur lors de la mise à jour du code PIN." };
-    }
+    const response = await authFetch("/api/auth/update-pin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPin: oldPin, newPin }),
+    });
+    const data = await readAuthJson(response);
+    return data.success ? { success: true } : { success: false, error: data.error || "Erreur lors de la mise à jour du code PIN." };
   }
 
   /**
    * Réinitialisation Administrative d'un Code PIN (Suite à demande WhatsApp)
-   * Génère un nouveau PIN, déverrouille le compte et synchronise Firestore & localStorage
+  * Génère un nouveau PIN et le réinitialise via le serveur administrateur.
    */
   static async adminResetPin(params: {
     phone: string;
@@ -639,48 +488,14 @@ export class SecurityPinService {
       chosenPin = random4;
     }
 
-    const newHash = await hashPin(chosenPin);
-    const now = new Date().toISOString();
-
-    const { exists, account: existingAccount } = await this.checkAccountExists(cleanPhone);
-
-    let updatedAccount: UserAccountSecurity;
-    if (exists && existingAccount) {
-      updatedAccount = {
-        ...existingAccount,
-        pinHash: newHash,
-        failedAttempts: 0,
-        lockedUntil: null,
-        lastLoginAt: now,
-        fullName: params.fullName?.trim() || existingAccount.fullName,
-        role: params.role || existingAccount.role || "CLIENT",
-      };
-    } else {
-      updatedAccount = {
-        phone: `+221 ${cleanPhone}`,
-        cleanPhone,
-        pinHash: newHash,
-        fullName: params.fullName?.trim() || `Client ${cleanPhone}`,
-        role: params.role || "CLIENT",
-        region: "Dakar",
-        createdAt: now,
-        lastLoginAt: now,
-        failedAttempts: 0,
-        lockedUntil: null,
-      };
-    }
-
-    // Sauvegarde Locale
-    try {
-      localStorage.setItem(`sat_user_sec_${cleanPhone}`, JSON.stringify(updatedAccount));
-    } catch {}
-
-    // Sauvegarde Firestore - REMOVED
-
-    return {
-      success: true,
-      newPin: chosenPin,
-      account: updatedAccount,
-    };
+    const response = await authFetch("/api/admin/users/reset-pin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ phone: cleanPhone, newPin: chosenPin }),
+    });
+    const data = await readAuthJson(response);
+    return data.success
+      ? { success: true, newPin: chosenPin, account: data.account as UserAccountSecurity }
+      : { success: false, newPin: "", account: {} as UserAccountSecurity, error: data.error || "Réinitialisation impossible." };
   }
 }

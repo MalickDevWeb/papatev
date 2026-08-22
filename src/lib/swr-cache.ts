@@ -1,21 +1,28 @@
 /**
- * SEN AURA TECH - Ultra-Lightweight SWR & Instant RAM Cache Engine
- * High Performance (<1ms RAM access) with Automatic LRU Eviction & Lightweight IndexedDB
- * Guaranteed Zero-CLS & Zero-Spinner Silent Revalidation
+ * SEN AURA TECH - Lightweight network revalidation helper
+ * No application data cache: each mount/revalidation reads from the API.
  */
 
 import { useState, useEffect, useRef, useCallback } from "react";
 
-interface CacheEntry<T> {
-  data: T;
-  timestamp: number;
-  hash: string;
-}
+// Deduplicate only requests currently in flight; no response data is retained.
+const inFlightRequests = new Map<string, Promise<unknown>>();
 
-// In-Memory RAM LRU Store (ultra-fast access)
-const RAM_CACHE = new Map<string, CacheEntry<any>>();
-const MAX_RAM_ENTRIES = 80; // Limit RAM entries to preserve mobile phone memory (< 2MB)
-const DEFAULT_TTL_MS = 1000 * 60 * 15; // 15 minutes fresh time
+function requestOnce<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
+  const existing = inFlightRequests.get(key);
+  if (existing) return existing as Promise<T>;
+
+  const request = Promise.resolve()
+    .then(fetcher)
+    .finally(() => {
+      if (inFlightRequests.get(key) === request) {
+        inFlightRequests.delete(key);
+      }
+    });
+
+  inFlightRequests.set(key, request);
+  return request;
+}
 
 // Simple lightweight deterministic hash to avoid re-rendering if data is identical
 function quickHash(obj: any): string {
@@ -31,109 +38,6 @@ function quickHash(obj: any): string {
   } catch {
     return String(Date.now());
   }
-}
-
-// Lightweight IndexedDB Store (no dependencies, safe fallback)
-const DB_NAME = "senaura_instant_cache_v2";
-const STORE_NAME = "swr_store";
-
-let idbPromise: Promise<IDBDatabase | null> | null = null;
-
-function getIndexedDB(): Promise<IDBDatabase | null> {
-  if (typeof window === "undefined" || !window.indexedDB) {
-    return Promise.resolve(null);
-  }
-  if (idbPromise) return idbPromise;
-
-  idbPromise = new Promise((resolve) => {
-    try {
-      const request = indexedDB.open(DB_NAME, 1);
-      request.onupgradeneeded = () => {
-        const db = request.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME);
-        }
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-
-  return idbPromise;
-}
-
-async function getFromIDB<T>(key: string): Promise<T | null> {
-  try {
-    const db = await getIndexedDB();
-    if (!db) {
-      // LocalStorage fallback for small payloads
-      const item = localStorage.getItem(`sat_swr_${key}`);
-      return item ? JSON.parse(item) : null;
-    }
-    return new Promise((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const store = tx.objectStore(STORE_NAME);
-        const req = store.get(key);
-        req.onsuccess = () => resolve(req.result ? req.result.data : null);
-        req.onerror = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
-    });
-  } catch {
-    return null;
-  }
-}
-
-async function saveToIDB<T>(key: string, data: T): Promise<void> {
-  try {
-    const db = await getIndexedDB();
-    const payload = { data, timestamp: Date.now() };
-    if (!db) {
-      try {
-        localStorage.setItem(`sat_swr_${key}`, JSON.stringify(data));
-      } catch {}
-      return;
-    }
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    const store = tx.objectStore(STORE_NAME);
-    store.put(payload, key);
-  } catch {}
-}
-
-/**
- * Synchronous RAM-first fetcher (< 0.1ms)
- */
-export function getInstantCachedData<T>(key: string, fallback: T): T {
-  const ramItem = RAM_CACHE.get(key);
-  if (ramItem && ramItem.data !== undefined) {
-    return ramItem.data;
-  }
-  return fallback;
-}
-
-/**
- * Set RAM & Storage cache immediately
- */
-export function setInstantCache<T>(key: string, data: T): void {
-  // Evict oldest RAM entry if exceeding limit
-  if (RAM_CACHE.size >= MAX_RAM_ENTRIES) {
-    const firstKey = RAM_CACHE.keys().next().value;
-    if (firstKey) RAM_CACHE.delete(firstKey);
-  }
-
-  const hash = quickHash(data);
-  RAM_CACHE.set(key, {
-    data,
-    timestamp: Date.now(),
-    hash,
-  });
-
-  // Persist asynchronously without blocking UI thread
-  saveToIDB(key, data);
 }
 
 export interface SWROptions<T> {
@@ -164,12 +68,17 @@ export function useSWRInstant<T>(
     onSuccess,
   } = options;
 
-  // 1. Initial State is ALWAYS immediate: RAM -> Fallback (Zero delay, Zero layout shift)
-  const initialValue = getInstantCachedData(key, fallbackData);
-  const [data, setData] = useState<T>(initialValue);
+  const [data, setData] = useState<T>(fallbackData);
   const [isRevalidating, setIsRevalidating] = useState<boolean>(false);
   const lastFetchTime = useRef<number>(0);
-  const currentHashRef = useRef<string>(quickHash(initialValue));
+  const currentHashRef = useRef<string>(quickHash(fallbackData));
+  const fetcherRef = useRef(fetcher);
+  const onSuccessRef = useRef(onSuccess);
+  const mountedRef = useRef(true);
+
+  // Keep inline callbacks from restarting the revalidation effect on every render.
+  fetcherRef.current = fetcher;
+  onSuccessRef.current = onSuccess;
 
   // 2. Perform silent background revalidation
   const revalidate = useCallback(
@@ -182,50 +91,43 @@ export function useSWRInstant<T>(
 
       setIsRevalidating(true);
       try {
-        const freshData = await fetcher();
+        const freshData = await requestOnce(key, () => fetcherRef.current());
+        if (!mountedRef.current) return;
         if (freshData !== undefined && freshData !== null) {
           const newHash = quickHash(freshData);
           // Only trigger React state change if data actually differed
           if (newHash !== currentHashRef.current) {
             currentHashRef.current = newHash;
             setData(freshData);
-            setInstantCache(key, freshData);
-            if (onSuccess) onSuccess(freshData);
+            onSuccessRef.current?.(freshData);
           }
         }
       } catch (err) {
         // Silently preserve existing data on network failures (never flash errors or empty states)
       } finally {
-        setIsRevalidating(false);
+        if (mountedRef.current) setIsRevalidating(false);
       }
     },
-    [key, fetcher, dedupingInterval, onSuccess]
+    [key, dedupingInterval]
   );
 
-  // 3. Hydrate from IndexedDB if not in RAM, and start background sync
+  // 3. Start background sync without persisting data on the device
   useEffect(() => {
     let isMounted = true;
-
-    // Check IndexedDB if RAM was empty
-    if (!RAM_CACHE.has(key)) {
-      getFromIDB<T>(key).then((idbData) => {
-        if (isMounted && idbData !== null && idbData !== undefined) {
-          const h = quickHash(idbData);
-          if (h !== currentHashRef.current) {
-            currentHashRef.current = h;
-            setData(idbData);
-            RAM_CACHE.set(key, { data: idbData, timestamp: Date.now(), hash: h });
-          }
-        }
-      });
-    }
+    mountedRef.current = true;
+    let idleId: number | undefined;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
     if (revalidateOnMount) {
       // Use requestIdleCallback or microtask so initial frame render is completely unblocked
       if ("requestIdleCallback" in window) {
-        (window as any).requestIdleCallback(() => revalidate());
+        idleId = window.requestIdleCallback(() => {
+          if (isMounted) void revalidate();
+        });
       } else {
-        setTimeout(() => revalidate(), 50);
+        timeoutId = setTimeout(() => {
+          if (isMounted) void revalidate();
+        }, 50);
       }
     }
 
@@ -236,6 +138,11 @@ export function useSWRInstant<T>(
 
     return () => {
       isMounted = false;
+      mountedRef.current = false;
+      if (idleId !== undefined && "cancelIdleCallback" in window) {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timeoutId) clearTimeout(timeoutId);
       if (intervalId) clearInterval(intervalId);
     };
   }, [key, revalidate, revalidateOnMount, revalidateInterval]);
@@ -245,7 +152,6 @@ export function useSWRInstant<T>(
     (newData: T | ((curr: T) => T), shouldRevalidate = true) => {
       const value = typeof newData === "function" ? (newData as any)(data) : newData;
       setData(value);
-      setInstantCache(key, value);
       currentHashRef.current = quickHash(value);
       if (shouldRevalidate) {
         revalidate(true);

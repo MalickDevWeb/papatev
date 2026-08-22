@@ -761,7 +761,7 @@ export const ProDashboardView: React.FC<ProDashboardViewProps> = ({
 
                         <a
                           href={`https://wa.me/${cleanPhone.replace("+", "")}?text=${waText}`}
-                          target="_blank"
+                          target="_blank" rel="noopener noreferrer"
                           rel="noreferrer"
                           className="px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 text-xs font-bold flex items-center gap-1.5 border border-emerald-500/30"
                         >

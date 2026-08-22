@@ -331,29 +331,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     });
   };
 
-  const getAuthHeaders = () => {
-    const token = localStorage.getItem("senaura_auth_token");
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  };
-
-  const api = (path: string, options: RequestInit = {}) => {
-    const token = localStorage.getItem("senaura_auth_token");
-    const headers = new Headers(options.headers);
-    headers.set("Content-Type", "application/json");
-    if (token) headers.set("Authorization", `Bearer ${token}`);
-    return fetch(path, { ...options, headers });
-  };
   const [adminOrders, setAdminOrders] = useState(store.orders);
   const [proBookings, setProBookings] = useState<any[]>(store.bookings);
   const [proSearch, setProSearch] = useState("");
   const [productSearch, setProductSearch] = useState("");
 
   useEffect(() => {
+    const usersRequest = role === "ADMIN" || role === "FORMATEUR"
+      ? authFetch("/api/db/users").then((r) => r.json()).catch(() => null)
+      : null;
+
     if (role === "ADMIN") {
-      authFetch("/api/db/users")
-        .then(r => r.json())
-        .then(data => {
-          if (data.success && Array.isArray(data.users) && data.users.length > 0) {
+      usersRequest?.then((data) => {
+          if (data?.success && Array.isArray(data.users) && data.users.length > 0) {
             setAdminUsers(data.users.map((u: any) => ({
               id: u.id,
               name: u.fullName || u.name,
@@ -364,20 +354,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               paymentStatus: u.paymentStatus || "Actif"
             })));
           }
-        })
-        .catch(() => {});
+        });
 
-      // Load admin pros from DB
-      authFetch("/api/db/providers")
-        .then(r => r.json())
-        .then(data => { if (data.success && Array.isArray(data.providers)) setAdminPros(data.providers); })
-        .catch(() => {});
+      // Reuse store data already loaded at application startup.
+      if (store.providers.length > 0) {
+        setAdminPros(store.providers);
+      } else {
+        authFetch("/api/db/providers")
+          .then(r => r.json())
+          .then(data => { if (data.success && Array.isArray(data.providers)) setAdminPros(data.providers); })
+          .catch(() => {});
+      }
 
-      // Load admin products from DB
-      authFetch("/api/db/products")
-        .then(r => r.json())
-        .then(data => { if (data.success && Array.isArray(data.products)) setAdminProducts(data.products); })
-        .catch(() => {});
+      if (store.products.length > 0) {
+        setAdminProducts(store.products);
+      } else {
+        authFetch("/api/db/products")
+          .then(r => r.json())
+          .then(data => { if (data.success && Array.isArray(data.products)) setAdminProducts(data.products); })
+          .catch(() => {});
+      }
 
       // Load admin orders from DB
       authFetch("/api/db/orders")
@@ -387,28 +383,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
 
     const loadVendorProducts = () => {
-      authFetch("/api/db/products")
+      authFetch("/api/vendor/products")
         .then(r => r.json())
         .then(data => {
-          if (data.success && Array.isArray(data.products) && data.products.length > 0) {
+          if (data.success && Array.isArray(data.products)) {
             setVendeurProducts(data.products);
-          } else {
-            authFetch("/api/db/products")
-              .then(r => r.json())
-              .then(dbData => {
-                if (dbData.success && Array.isArray(dbData.products) && dbData.products.length > 0) {
-                  setVendeurProducts(dbData.products);
-                }
-              })
-              .catch(() => {});
           }
         })
         .catch(() => {});
     };
 
-    if (role === "VENDEUR" || role === "ADMIN") {
-      // Load vendeur orders from DB
-      authFetch("/api/db/orders")
+    if (role === "VENDEUR") {
+      // Administrators already loaded orders through the admin endpoint above.
+      authFetch("/api/vendor/orders")
         .then(r => r.json())
         .then(data => { if (data.success && Array.isArray(data.orders)) setVendeurOrders(data.orders); })
         .catch(() => {});
@@ -416,6 +403,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     }
 
     const loadFormateurCourses = () => {
+      if (store.courses.length > 0) {
+        setFormateurCourses(store.courses.filter((c: any) => c.instructorName === store.currentUser.fullName || c.instructorId === store.currentUser.id));
+        return;
+      }
       authFetch("/api/db/courses")
         .then(r => r.json())
         .then(data => {
@@ -434,14 +425,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     if (role === "FORMATEUR" || role === "ADMIN") {
       // Load formateur students from DB
-      authFetch("/api/db/users")
-        .then(r => r.json())
-        .then(data => {
-          if (data.success && Array.isArray(data.users)) {
+      usersRequest?.then((data) => {
+          if (data?.success && Array.isArray(data.users)) {
             setFormateurStudents(data.users.filter((u: any) => u.role === "CLIENT" && u.enrolledCourses?.length > 0));
           }
-        })
-        .catch(() => {});
+        });
       loadFormateurCourses();
     }
 
@@ -718,7 +706,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
             <a
               href="https://wa.me/221705334611?text=Bonjour%20SuperAdmin%20SEN%20AURA%20TECH%2C%20je%20souhaite%20valider%20mon%20compte%20professionnel."
-              target="_blank"
+              target="_blank" rel="noopener noreferrer"
               rel="noopener noreferrer"
               className="px-4 py-2.5 rounded-xl bg-slate-800 border border-emerald-500/40 hover:bg-slate-700 text-emerald-300 font-bold text-xs flex items-center gap-2"
             >
@@ -776,7 +764,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex flex-col sm:flex-row items-center gap-3">
             <a
               href={`https://wa.me/221705334611?text=Bonjour%20SuperAdmin%2C%20je%20souhaite%20renouveler%20mon%20abonnement%20Pro%20SEN%20AURA%20TECH%20(${encodeURIComponent(store.currentUser.fullName || '')}%20-%20${encodeURIComponent(store.currentUser.phone || '')}).`}
-              target="_blank"
+              target="_blank" rel="noopener noreferrer"
               rel="noopener noreferrer"
               className="flex-1 sm:flex-none px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20"
             >
@@ -1308,7 +1296,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                               <a
                                 href={`https://wa.me/221705334611?text=${encodeURIComponent(`Bonjour SEN AURA TECH, je vous contacte à propos de mon devis validé ${q.id} (${q.serviceTitle}).`)}`}
-                                target="_blank"
+                                target="_blank" rel="noopener noreferrer"
                                 rel="noopener noreferrer"
                                 className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                               >
@@ -2235,7 +2223,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     {/* Course Cover Image Banner */}
                     {c.coverImage && (
                       <div className="relative h-32 w-full rounded-xl overflow-hidden bg-slate-900 border border-slate-800">
-                        <img src={c.coverImage} alt={c.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                        <img src={c.coverImage} alt={c.title} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
                         <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent" />
                         <span className="absolute top-2 left-2 px-2.5 py-0.5 rounded-full bg-slate-950/80 backdrop-blur-md text-indigo-300 text-[10px] font-bold border border-indigo-500/30">
                           {c.category}
@@ -2830,7 +2818,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <span className="text-slate-400 text-[10px]">Stock:</span>
                           <button
                             onClick={() => {
-                              authFetch(`/api/vendor/products/${p.id}`, { method: "PUT", headers: {"Content-Type":"application/json","Authorization":`Bearer ${localStorage.getItem("senaura_auth_token")||""}`}, body: JSON.stringify({ stock: Math.max(0, p.stock - 1) }) }).catch(()=>{});
+                              authFetch(`/api/vendor/products/${p.id}`, { method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ stock: Math.max(0, p.stock - 1) }) }).catch(()=>{});
                               setVendeurProducts(vendeurProducts.map(item => item.id === p.id ? { ...item, stock: Math.max(0, item.stock - 1) } : item));
                             }}
                             className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-white font-bold flex items-center justify-center text-xs"
@@ -2840,7 +2828,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <span className="font-mono font-bold text-white px-1.5">{p.stock}</span>
                           <button
                             onClick={() => {
-                              authFetch(`/api/vendor/products/${p.id}`, { method: "PUT", headers: {"Content-Type":"application/json","Authorization":`Bearer ${localStorage.getItem("senaura_auth_token")||""}`}, body: JSON.stringify({ stock: p.stock + 1 }) }).catch(()=>{});
+                              authFetch(`/api/vendor/products/${p.id}`, { method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ stock: p.stock + 1 }) }).catch(()=>{});
                               setVendeurProducts(vendeurProducts.map(item => item.id === p.id ? { ...item, stock: item.stock + 1 } : item));
                             }}
                             className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-white font-bold flex items-center justify-center text-xs"
@@ -2864,7 +2852,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               setConfirmConfig({
                                 message: `Supprimer définitivement "${p.name}" du catalogue ?`,
                                 onConfirm: () => {
-                                   authFetch(`/api/vendor/products/${p.id}`, { method: "DELETE", headers: {"Authorization":`Bearer ${localStorage.getItem("senaura_auth_token")||""}`} }).catch(()=>{});
+                                   authFetch(`/api/vendor/products/${p.id}`, { method: "DELETE" }).catch(()=>{});
                                   setVendeurProducts(vendeurProducts.filter(item => item.id !== p.id));
                                 }
                               })
@@ -2888,9 +2876,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <VendorProductUploadForm
               currency={currency}
               onProductCreated={async (newProduct) => {
-                try {
-                  await authFetch("/api/db/products", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(newProduct) });
-                } catch (e) {}
                 setVendeurProducts([newProduct, ...vendeurProducts]);
                 setVendeurTab("stock");
               }}
@@ -3400,7 +3385,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
                             <a
                               href={`https://wa.me/${(q.userPhone || "221705334611").replace(/\D/g, "")}?text=${encodeURIComponent(`Bonjour ${q.userName}, SEN AURA TECH vous contacte à propos de votre devis ${q.id} (${q.serviceTitle}).`)}`}
-                              target="_blank"
+                              target="_blank" rel="noopener noreferrer"
                               rel="noopener noreferrer"
                               className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
@@ -3620,10 +3605,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             value={u.role}
                              onChange={(e) => {
                                const newRole = e.target.value as UserRole;
-                               const token = localStorage.getItem("senaura_auth_token");
-                               const headers: Record<string, string> = { "Content-Type": "application/json" };
-                               if (token) headers.Authorization = `Bearer ${token}`;
-                               authFetch(`/api/admin/users/${u.id}`, { method: "PUT", headers, body: JSON.stringify({ role: newRole }) }).catch(()=>{});
+                               authFetch(`/api/admin/users/${u.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role: newRole }) }).catch(()=>{});
                                setAdminUsers(adminUsers.map(item => item.id === u.id ? { ...item, role: newRole } : item));
                              }}
                             className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs font-bold text-amber-400 focus:outline-none"
@@ -3722,10 +3704,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               setConfirmConfig({
                                  message: `Supprimer l'utilisateur "${u.name}" ?`,
                                  onConfirm: () => {
-                                   const token = localStorage.getItem("senaura_auth_token");
-                                   const headers: Record<string, string> = {};
-                                   if (token) headers.Authorization = `Bearer ${token}`;
-                                   authFetch(`/api/admin/users/${u.id}`, { method: "DELETE", headers }).catch(()=>{});
+                                   authFetch(`/api/admin/users/${u.id}`, { method: "DELETE" }).catch(()=>{});
                                    setAdminUsers(adminUsers.filter(item => item.id !== u.id));
                                  }
                               })
@@ -3954,10 +3933,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                  message: `Supprimer le produit ${p.name} ?`,
                                  onConfirm: async () => {
                                    try {
-                                     const token = localStorage.getItem("senaura_auth_token");
-                                     const headers: Record<string, string> = {};
-                                     if (token) headers.Authorization = `Bearer ${token}`;
-                                     await authFetch(`/api/db/products/${p.id}`, { method: "DELETE", headers });
+                                     await authFetch(`/api/db/products/${p.id}`, { method: "DELETE" });
                                    } catch {}
                                    setAdminProducts(adminProducts.filter(item => item.id !== p.id));
                                  }
@@ -4127,7 +4103,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         <div className="flex items-center gap-2">
                            <button
                              onClick={() => {
-                               authFetch(`/api/db/courses/${c.id}`, { method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ status: c.status === "Publié" ? "Brouillon" : "Publié" }) }).catch(()=>{});
+                               authFetch(`/api/trainer/courses/${c.id}`, { method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ status: c.status === "Publié" ? "Brouillon" : "Publié" }) }).catch(()=>{});
                                setFormateurCourses(formateurCourses.map(item => item.id === c.id ? { ...item, status: item.status === "Publié" ? "Brouillon" : "Publié" } : item));
                              }}
                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] font-bold"
@@ -4139,7 +4115,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                                setConfirmConfig({
                                  message: `Supprimer la formation ${c.title} ?`,
                                  onConfirm: () => {
-                                   authFetch(`/api/db/courses/${c.id}`, { method: "DELETE" }).catch(()=>{});
+                                   authFetch(`/api/trainer/courses/${c.id}`, { method: "DELETE" }).catch(()=>{});
                                    setFormateurCourses(formateurCourses.filter(item => item.id !== c.id));
                                  }
                               })
@@ -4599,7 +4575,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                     <a
                       href={selectedCoursePreview.youtubeUrl}
-                      target="_blank"
+                      target="_blank" rel="noopener noreferrer"
                       rel="noopener noreferrer"
                       className="px-3 py-1 rounded-lg bg-red-500/20 text-red-300 hover:bg-red-500/30 text-[11px] font-bold flex items-center gap-1"
                     >
@@ -4628,7 +4604,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     </div>
                     <a
                       href={selectedCoursePreview.appUrl}
-                      target="_blank"
+                      target="_blank" rel="noopener noreferrer"
                       rel="noopener noreferrer"
                       className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md shadow-sky-500/20"
                     >

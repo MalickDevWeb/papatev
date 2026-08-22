@@ -4,28 +4,27 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "concurrently -k -n API,NEXT -c blue,green \"npm:dev:api\" \"next dev\"",
-    "dev:api": "tsx dev-api.ts",
-    "dev:old": "tsx server.ts",
+    "dev": "concurrently -k -n API,NEXT -c blue,green \"npm:dev:api\" \"npm:dev:next\"",
+    "dev:api": "node --import tsx dev-api.ts",
+    "dev:next": "next dev --hostname 127.0.0.1 --port 3000",
     "build": "next build",
-    "build:old": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
     "start": "next start",
-    "start:old": "node dist/server.cjs",
     "preview": "next start",
-    "clean": "rm -rf .next dist server.cjs",
+    "clean": "rm -rf .next",
     "lint": "tsc --noEmit"
+  },
+  "overrides": {
+    "postcss": "8.5.26",
+    "sharp": "0.35.3"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
     "@neondatabase/serverless": "^1.1.0",
-    "@tailwindcss/vite": "^4.1.14",
     "@types/canvas-confetti": "^1.9.0",
     "@types/pg": "^8.21.0",
-    "@vitejs/plugin-react": "^5.0.4",
     "canvas-confetti": "^1.9.4",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
-    "firebase": "^12.17.1",
     "html-to-image": "^1.11.13",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
@@ -37,7 +36,6 @@
     "qrcode.react": "^4.2.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
-    "vite": "^6.2.3",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -46,10 +44,8 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
-    "autoprefixer": "^10.4.21",
     "concurrently": "^9.2.1",
-    "esbuild": "^0.25.0",
-    "tailwindcss": "^4.1.14",
+    "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
     "typescript": "~5.8.2"
   }

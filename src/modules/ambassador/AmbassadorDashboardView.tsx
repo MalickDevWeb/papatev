@@ -829,7 +829,7 @@ Portail Officiel : https://www.senauratech.com
                   <div className="grid grid-cols-2 gap-2">
                     <a
                       href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`Bonjour, je vous recommande la solution "${sol.title}" par SEN AURA TECH : ${referralLink}`)}`}
-                      target="_blank"
+                      target="_blank" rel="noopener noreferrer"
                       rel="noreferrer"
                       className="py-2 px-3 rounded-xl bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-600/30 font-bold text-[11px] text-center flex items-center justify-center gap-1.5"
                     >

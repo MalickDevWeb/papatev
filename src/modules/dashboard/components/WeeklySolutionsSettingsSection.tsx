@@ -62,7 +62,7 @@ const PRESET_COVERS = [
   { label: "Santé / Pharma", url: "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?w=800&auto=format&fit=crop&q=80" },
   { label: "Fintech / E-Com", url: "https://images.unsplash.com/photo-1556742049-0a67e5572293?w=800&auto=format&fit=crop&q=80" },
   { label: "Artisans / Services", url: "https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=800&auto=format&fit=crop&q=80" },
-  { label: "IA & Algorithmes", url: "https://images.unsplash.com/photo-1677442136019-21780efad99a?w=800&auto=format&fit=crop&q=80" },
+  { label: "IA & Algorithmes", url: "https://res.cloudinary.com/senauratech/image/upload/v1720000000/sen_aura_tech/course_gemini_ai_masterclass.png" },
   { label: "AgriTech & Météo", url: "https://images.unsplash.com/photo-1592982537447-7440770cbfc9?w=800&auto=format&fit=crop&q=80" },
   { label: "Code & Campus", url: "https://images.unsplash.com/photo-1517694712202-14dd9538aa97?w=800&auto=format&fit=crop&q=80" },
 ];
@@ -571,7 +571,7 @@ export const WeeklySolutionsSettingsSection: React.FC<WeeklySolutionsSettingsSec
                             <span>•</span>
                             <a
                               href={prog.demoUrl}
-                              target="_blank"
+                              target="_blank" rel="noopener noreferrer"
                               rel="noreferrer"
                               className="text-sky-400 hover:underline flex items-center gap-1"
                             >

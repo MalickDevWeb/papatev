@@ -24,7 +24,7 @@ const UNSPLASH_IMAGES: Record<string, string> = {
 
   // Courses
   course_nextjs_fullstack: "https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=800&auto=format&fit=crop&q=80",
-  course_gemini_ai_masterclass: "https://images.unsplash.com/photo-1677442136019-21780efad99a?w=800&auto=format&fit=crop&q=80",
+  course_gemini_ai_masterclass: "https://res.cloudinary.com/senauratech/image/upload/v1720000000/sen_aura_tech/course_gemini_ai_masterclass.png",
   course_cctv_security: "https://images.unsplash.com/photo-1557597774-9d273605dfa9?w=800&auto=format&fit=crop&q=80",
 };
 

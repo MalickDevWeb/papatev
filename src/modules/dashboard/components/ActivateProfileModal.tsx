@@ -96,11 +96,10 @@ export const ActivateProfileModal: React.FC<ActivateProfileModalProps> = ({
     ? currentPlan.priceYearlyFCFA
     : currentPlan.priceMonthlyFCFA;
 
-  const handleActivate = () => {
+  const handleActivate = async () => {
     setIsProcessing(true);
-
-    setTimeout(() => {
-      store.activateProfile(
+    try {
+      await store.activateProfile(
         selectedType,
         {
           displayName,
@@ -121,16 +120,14 @@ export const ActivateProfileModal: React.FC<ActivateProfileModalProps> = ({
       );
 
       try {
-        confetti({
-          particleCount: 80,
-          spread: 70,
-          origin: { y: 0.6 },
-        });
+        confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
       } catch {}
-
-      setIsProcessing(false);
       setStep(4);
-    }, 800);
+    } catch (error: any) {
+      window.alert(error?.message || "La demande d'abonnement n'a pas pu être enregistrée.");
+    } finally {
+      setIsProcessing(false);
+    }
   };
 
   const selectableProfiles: ProfileType[] = ["VENDEUR", "PROFESSIONAL", "FORMATEUR"];
@@ -162,7 +159,7 @@ export const ActivateProfileModal: React.FC<ActivateProfileModalProps> = ({
               {step === 1 && "Choisissez l'Espace Professionnel à Activer"}
               {step === 2 && `Configuration de votre ${currentMeta.title}`}
               {step === 3 && `Formule d'Abonnement pour votre ${currentMeta.title}`}
-              {step === 4 && "🎉 Profil Activé avec Succès !"}
+              {step === 4 && "✅ Demande envoyée pour validation"}
             </h2>
           </div>
 
@@ -590,17 +587,17 @@ export const ActivateProfileModal: React.FC<ActivateProfileModalProps> = ({
 
             <div className="space-y-1">
               <h3 className="text-xl font-black text-white">
-                Félicitations ! Votre profil {currentMeta.title} est Actif !
+                Votre demande {currentMeta.title} a été enregistrée.
               </h3>
               <p className="text-xs text-slate-300 max-w-md mx-auto">
-                Votre espace d'activité a été immédiatement rattaché à votre compte unique. Vous pouvez maintenant gérer vos services, vos commandes et vos clients.
+                Le profil sera accessible après validation de l'abonnement par l'administration. Votre espace Client reste disponible pendant l'attente.
               </p>
             </div>
 
             <div className="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-xs text-slate-300 max-w-sm mx-auto space-y-1">
               <p className="font-bold text-amber-400">Abonnement : {currentPlan.name}</p>
               <p className="text-[11px] text-slate-400">
-                {isFreeTrialMode ? "Période d'essai gratuit de 30 jours active." : "Abonnement régularisé avec succès."}
+                {isFreeTrialMode ? "Essai demandé, en attente de validation." : "Paiement reçu, en attente de validation."}
               </p>
             </div>
 
@@ -612,7 +609,7 @@ export const ActivateProfileModal: React.FC<ActivateProfileModalProps> = ({
                 }}
                 className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-gradient-to-r from-amber-500 to-amber-400 hover:from-amber-400 hover:to-amber-300 text-slate-950 font-black text-xs uppercase tracking-wider shadow-xl shadow-amber-500/20 cursor-pointer"
               >
-                Accéder à mon Nouvel Espace {currentMeta.title}
+                Retourner à mon espace Client
               </button>
             </div>
           </div>

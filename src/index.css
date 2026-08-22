@@ -55,13 +55,23 @@
     overscroll-behavior-y: auto;
   }
 
-  /* Layout base rules & GPU performance */
-  main, section {
-    backface-visibility: hidden;
-    transform: translateZ(0);
+  :focus-visible {
+    outline: 2px solid var(--gold-main);
+    outline-offset: 3px;
   }
 
-  /* Offscreen optimization to maintain 60-120 FPS on long lists */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  /* Apply this only to intentionally large offscreen lists or sections. */
   .cv-auto {
     content-visibility: auto;
     contain-intrinsic-size: 1px 320px;

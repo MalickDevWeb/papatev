@@ -1,3 +1,5 @@
+"use client";
+
 import React, { useState, useEffect, Suspense, lazy } from "react";
 import { PublicLayout } from "./layouts/public/PublicLayout";
 import { PrivateLayout } from "./layouts/private/PrivateLayout";
@@ -60,6 +62,7 @@ import { MaintenancePage } from "./shared/components/MaintenancePage";
 import { MaintenanceControlPanel } from "./shared/components/MaintenanceControlPanel";
 import { useSystemConfig } from "./config/system-config";
 import { NotFoundPage } from "./shared/components/NotFoundPage";
+import { AppErrorBoundary } from "./shared/components/AppErrorBoundary";
 
 // Ultra-fast smooth loading fallback with zero layout shift
 const PageLoadingFallback = () => (
@@ -243,6 +246,7 @@ export default function App() {
 
   return (
     <SmoothScrollProvider>
+      <AppErrorBoundary>
       {isBackoffice ? (
         <PrivateLayout
           onNavigateToPublic={() => setActiveTab("home")}
@@ -377,6 +381,7 @@ export default function App() {
         initialInvoice={invoiceModalData}
         currency={currency}
       />
+      </AppErrorBoundary>
     </SmoothScrollProvider>
   );
 }

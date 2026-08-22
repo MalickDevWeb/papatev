@@ -1,7 +1,6 @@
 import React, { useRef, useState } from "react";
 import { Download, Printer, Share2, Check, X, Award, ShieldCheck, Sparkles, ExternalLink, QrCode } from "lucide-react";
 import { QRCodeCanvas } from "qrcode.react";
-import { downloadElementAsPDF } from "../lib/pdfGenerator";
 import { useDialog } from "../shared/components/CustomDialog";
 
 export interface CertificateData {
@@ -47,6 +46,7 @@ export const OfficialCertificateModal: React.FC<OfficialCertificateModalProps> =
     setIsGenerating(true);
 
     try {
+      const { downloadElementAsPDF } = await import("../lib/pdfGenerator");
       const fileName = `Certificat_SENAURA_${student.replace(/[^a-zA-Z0-9]/g, "_")}_${id}.pdf`;
       const success = await downloadElementAsPDF(certRef.current, fileName, {
         orientation: "landscape",
@@ -62,6 +62,11 @@ export const OfficialCertificateModal: React.FC<OfficialCertificateModalProps> =
             `Formateur : ${instructor}`,
             `Volume horaire : ${hours} Heures`,
           ],
+        },
+        archive: {
+          folder: "sen_aura_certificates",
+          documentType: "certificate",
+          documentId: id,
         },
       });
 
@@ -339,7 +344,7 @@ export const OfficialCertificateModal: React.FC<OfficialCertificateModalProps> =
           </div>
           <a
             href={`https://www.senauratech.com/verify/${id}`}
-            target="_blank"
+            target="_blank" rel="noopener noreferrer"
             rel="noopener noreferrer"
             className="text-xs font-bold text-amber-400 hover:underline flex items-center gap-1 shrink-0"
           >

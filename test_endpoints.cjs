@@ -1,6 +1,7 @@
 const http = require('http');
+const https = require('https');
 
-const BASE = 'http://localhost:3000';
+const BASE = process.env.TEST_BASE || 'http://127.0.0.1:3000';
 
 const req = (method, path, body = null) => new Promise((resolve) => {
   const url = new URL(BASE + path);
@@ -11,7 +12,8 @@ const req = (method, path, body = null) => new Promise((resolve) => {
     method,
     headers: { 'Content-Type': 'application/json' }
   };
-  const r = http.request(options, (res) => {
+  const transport = url.protocol === 'https:' ? https : http;
+  const r = transport.request(options, (res) => {
     let data = '';
     res.on('data', c => data += c);
     res.on('end', () => {

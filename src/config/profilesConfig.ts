@@ -417,7 +417,7 @@ export function buildDefaultUserProfiles(user: Partial<UserDTO>): Record<string,
 
       initialProfiles[user.role] = {
         type: user.role as ProfileType,
-        active: true,
+        active: user.proApproved === true && (user.proStatus === "ACTIF_ABONNE" || user.proStatus === "ESSAI_GRATUIT"),
         title: meta.title,
         displayName: user.fullName,
         professionOrCategory: user.role === "PROFESSIONAL" ? "Informatique & Solutions" : undefined,

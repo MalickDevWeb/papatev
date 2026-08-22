@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { authFetch } from "../../../lib/authFetch";
 
 interface BlockedIp {
@@ -23,6 +23,7 @@ export const SecurityFirewallPanel: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [unblocking, setUnblocking] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; msg: string } | null>(null);
+  const fetchingRef = useRef(false);
 
   const showFeedback = (type: "success" | "error", msg: string) => {
     setFeedback({ type, msg });
@@ -30,6 +31,8 @@ export const SecurityFirewallPanel: React.FC = () => {
   };
 
   const fetchData = useCallback(async () => {
+    if (fetchingRef.current) return;
+    fetchingRef.current = true;
     try {
       const [ipsRes, settingsRes] = await Promise.all([
         authFetch("/api/admin/security/blocked-ips"),
@@ -45,14 +48,24 @@ export const SecurityFirewallPanel: React.FC = () => {
     } catch (e) {
       console.warn("Failed to fetch security data:", e);
     } finally {
+      fetchingRef.current = false;
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     fetchData();
-    const interval = setInterval(fetchData, 30000); // Refresh every 30s
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") void fetchData();
+    }, 30000);
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") void fetchData();
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [fetchData]);
 
   const handleUnblock = async (ip: string) => {

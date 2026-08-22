@@ -93,9 +93,9 @@ export const ProfileSwitcher: React.FC<ProfileSwitcherProps> = ({
     availableRoles.push("AMBASSADOR");
   }
 
-  const handleSwitch = (type: ProfileType) => {
-    store.switchProfile(type);
-    setIsOpen(false);
+  const handleSwitch = async (type: ProfileType) => {
+    const switched = await store.switchProfile(type);
+    if (switched) setIsOpen(false);
   };
 
   return (
@@ -188,7 +188,7 @@ export const ProfileSwitcher: React.FC<ProfileSwitcherProps> = ({
                     key={roleKey}
                     onClick={() => {
                       if (isProfileCreated) {
-                        handleSwitch(roleKey);
+                        void handleSwitch(roleKey);
                       } else {
                         setIsOpen(false);
                         onOpenActivationModal?.(roleKey);

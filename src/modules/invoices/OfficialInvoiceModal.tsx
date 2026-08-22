@@ -19,7 +19,7 @@ import {
   Check
 } from "lucide-react";
 import { formatCurrency } from "../../config/constants";
-import { downloadElementAsPDF, exportInvoicePDF, numberToFrenchWords } from "../../lib/pdfGenerator";
+import { numberToFrenchWords } from "../../lib/numberToFrenchWords";
 import { generateInvoicePaymentWhatsAppMsg, redirectToWhatsAppPayment } from "../../shared/utils/whatsappHelper";
 import { store } from "../../database/store";
 import { MessageCircle } from "lucide-react";
@@ -190,7 +190,8 @@ export const OfficialInvoiceModal: React.FC<OfficialInvoiceModalProps> = ({
     setIsExportingPDF(true);
     try {
       const fileName = `${contextConfig.headerTitle.replace(/\s+/g, "_")}_SENAURA_${invoice.invoiceNumber}.pdf`;
-      exportInvoicePDF(invoice, fileName);
+      const { exportInvoicePDF } = await import("../../lib/pdfGenerator");
+      await exportInvoicePDF(invoice, fileName);
     } catch (err) {
       console.error(err);
     } finally {

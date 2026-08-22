@@ -29,6 +29,13 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
 }) => {
   return (
     <div className="min-h-screen bg-[#0B0F19] text-slate-100 flex flex-col font-sans selection:bg-amber-500 selection:text-slate-950 overflow-x-hidden w-full max-w-full">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-amber-500 focus:px-4 focus:py-2 focus:font-semibold focus:text-slate-950"
+      >
+        Aller au contenu
+      </a>
+
       {/* Public Rich Header Navbar */}
       <HeaderNavbar
         activeTab={activeTab}
@@ -42,7 +49,9 @@ export const PublicLayout: React.FC<PublicLayoutProps> = ({
       />
 
       {/* Main Content Area (with bottom padding on mobile for the fixed Bottom Nav) */}
-      <main className="flex-1 pb-20 sm:pb-20 w-full max-w-full overflow-x-hidden">{children}</main>
+      <main id="main-content" className="flex-1 pb-20 sm:pb-20 w-full max-w-full overflow-x-hidden">
+        {children}
+      </main>
 
       {/* Public Footer (Exclusively on Home page or desktop to keep mobile and secondary views light and clean) */}
       {activeTab === "home" && (

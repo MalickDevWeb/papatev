@@ -81,9 +81,8 @@ npm install -g vercel
 
 ## 📚 Fichiers de Référence
 
-- **VERCEL_FIX_GUIDE.md** - Explication complète du problème et de la solution
 - **vercel.json** - Configuration Vercel (déjà fixée)
-- **api/middleware/handler.ts** - Error boundary (déjà ajoutée)
+- **pages/api/[...path].ts** - Point d'entrée API Vercel
 
 ---
 

@@ -140,37 +140,33 @@ export const AmbassadorAdminView: React.FC = () => {
   const fetchAllData = async () => {
     setIsLoading(true);
     try {
-      // 1. Applications
-      const appRes = await authFetch("/api/ambassadors/applications");
-      const appData = await appRes.json();
+      const readJson = (request: Promise<Response>) =>
+        request.then((response) => response.json()).catch(() => null);
+      const [appData, prosData, commData, payData, statData] = await Promise.all([
+        readJson(authFetch("/api/ambassadors/applications")),
+        readJson(authFetch("/api/ambassadors/prospects")),
+        readJson(authFetch("/api/ambassadors/commissions")),
+        readJson(authFetch("/api/ambassadors/payouts")),
+        readJson(authFetch("/api/ambassadors/stats")),
+      ]);
+
+      // Each response is applied independently so partial API failures preserve valid data.
       if (appData.success) {
         setApplications(appData.applications);
       }
 
-      // 2. Prospects
-      const prosRes = await authFetch("/api/ambassadors/prospects");
-      const prosData = await prosRes.json();
       if (prosData.success) {
         setProspects(prosData.prospects);
       }
 
-      // 3. Commissions
-      const commRes = await authFetch("/api/ambassadors/commissions");
-      const commData = await commRes.json();
       if (commData.success) {
         setCommissions(commData.commissions);
       }
 
-      // 4. Payouts
-      const payRes = await authFetch("/api/ambassadors/payouts");
-      const payData = await payRes.json();
       if (payData.success) {
         setPayouts(payData.payouts);
       }
 
-      // 5. Global Stats
-      const statRes = await authFetch("/api/ambassadors/stats");
-      const statData = await statRes.json();
       if (statData.success) {
         setStats(statData.stats);
       }
@@ -800,7 +796,7 @@ export const AmbassadorAdminView: React.FC = () => {
                       <div className="flex items-center gap-1.5">
                         <a
                           href={`https://wa.me/${app.phone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(`Bonjour ${app.fullName}, félicitations ! Votre compte Ambassadeur SEN AURA TECH (${app.ambassadorCode}) est actif.`)}`}
-                          target="_blank"
+                          target="_blank" rel="noopener noreferrer"
                           rel="noreferrer"
                           className="px-2.5 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 text-xs font-bold border border-emerald-500/30 flex items-center gap-1"
                         >
@@ -917,7 +913,7 @@ export const AmbassadorAdminView: React.FC = () => {
                     </a>
                     <a
                       href={`https://wa.me/${selectedApp.phone.replace(/[^0-9]/g, "")}`}
-                      target="_blank"
+                      target="_blank" rel="noopener noreferrer"
                       rel="noreferrer"
                       className="px-4 py-2 rounded-2xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs flex items-center gap-2"
                     >

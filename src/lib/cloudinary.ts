@@ -1,6 +1,8 @@
+import { authFetch } from "./authFetch";
+
 /**
  * Cloudinary & File Upload Service for SEN AURA TECH
- * Upload direct navigateur → Cloudinary CDN (unsigned preset)
+ * Upload via l'API authentifiee vers Cloudinary.
  */
 
 export interface CloudinaryUploadResult {
@@ -18,14 +20,13 @@ export interface CloudinaryUploadResult {
 
 export type UploadProgressCallback = (percent: number, stage: string) => void;
 
-// Variables Cloudinary côté client (VITE_*)
-const CLOUD_NAME = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || "t7lndpvi";
-const UPLOAD_PRESET = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || "senauratech_preset";
+const CLIENT_MEDIA_LIMITS = {
+  image: 10 * 1024 * 1024,
+  video: 50 * 1024 * 1024,
+  pdf: 20 * 1024 * 1024,
+} as const;
 
-/**
- * Upload un fichier directement vers Cloudinary depuis le navigateur.
- * Utilise un "unsigned upload preset" — aucune signature SHA-1 requise.
- */
+/** Upload un fichier via l'API authentifiée puis Cloudinary. */
 export async function uploadToCloudinary(
   fileOrBase64: File | Blob | string,
   folder: string = "sen_aura_tech_uploads",
@@ -37,50 +38,48 @@ export async function uploadToCloudinary(
     (fileOrBase64 instanceof File && fileOrBase64.type.startsWith("video/")) ||
     (typeof fileOrBase64 === "string" && fileOrBase64.startsWith("data:video/"));
 
-  const uploadType = isVideo ? "video" : "auto";
-
   onProgress?.(10, "Préparation du fichier...");
 
   try {
-    const formData = new FormData();
-    formData.append("upload_preset", UPLOAD_PRESET);
-    formData.append("folder", folder);
-
-    if (fileOrBase64 instanceof File || fileOrBase64 instanceof Blob) {
-      formData.append("file", fileOrBase64);
-    } else {
-      // base64 data URI ou URL string
-      formData.append("file", fileOrBase64);
+    if (typeof fileOrBase64 !== "string") {
+      const mimeType = fileOrBase64.type.toLowerCase();
+      const maxBytes = mimeType === "application/pdf"
+        ? CLIENT_MEDIA_LIMITS.pdf
+        : mimeType.startsWith("video/")
+        ? CLIENT_MEDIA_LIMITS.video
+        : CLIENT_MEDIA_LIMITS.image;
+      if (fileOrBase64.size > maxBytes) {
+        throw new Error(`Fichier trop volumineux. Limite : ${Math.round(maxBytes / 1024 / 1024)} Mo.`);
+      }
     }
 
-    onProgress?.(30, "Connexion au CDN Cloudinary...");
+    const fileData = typeof fileOrBase64 === "string"
+      ? fileOrBase64
+      : await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.onerror = reject;
+          reader.readAsDataURL(fileOrBase64);
+        });
 
-    const cloudinaryUrl = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/${uploadType}/upload`;
+    onProgress?.(30, "Validation sécurisée du fichier...");
 
-    // Simulated smooth progress
-    let fakeProgress = 40;
-    const progressTimer = setInterval(() => {
-      fakeProgress = Math.min(88, fakeProgress + Math.floor(Math.random() * 8 + 2));
-      onProgress?.(fakeProgress, "Téléversement sur Cloudinary CDN...");
-    }, 300);
+    const response = await authFetch("/api/upload", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        file: fileData,
+        filename: fileOrBase64 instanceof File ? fileOrBase64.name : "upload",
+        folder,
+        resourceType: resourceType || (isVideo ? "video" : "auto"),
+      }),
+    });
 
-    let cloudRes: Response;
-    try {
-      cloudRes = await fetch(cloudinaryUrl, {
-        method: "POST",
-        body: formData,
-      });
-    } finally {
-      clearInterval(progressTimer);
+    const cloudJson = await response.json().catch(() => ({}));
+    if (!response.ok || !cloudJson.secure_url) {
+      throw new Error(cloudJson.error || `Upload refusé (${response.status})`);
     }
 
-    if (!cloudRes.ok) {
-      const errJson = await cloudRes.json().catch(() => null);
-      const errMsg = errJson?.error?.message || `Cloudinary error ${cloudRes.status}`;
-      throw new Error(errMsg);
-    }
-
-    const cloudJson = await cloudRes.json();
     onProgress?.(100, "Média téléversé avec succès !");
 
     return {
@@ -90,7 +89,7 @@ export async function uploadToCloudinary(
       format: cloudJson.format || (isVideo ? "mp4" : "jpg"),
       bytes: cloudJson.bytes || 0,
       original_filename: cloudJson.original_filename || "upload",
-      resource_type: cloudJson.resource_type || uploadType,
+      resource_type: cloudJson.resource_type || (isVideo ? "video" : "image"),
       createdAt: new Date().toISOString(),
       provider: "cloudinary",
       message: "Média envoyé sur Cloudinary CDN avec succès !",
@@ -98,33 +97,11 @@ export async function uploadToCloudinary(
   } catch (error: any) {
     console.warn("Cloudinary upload failed, fallback local:", error?.message || error);
 
-    // Fallback: aperçu base64 local si c'est un File
-    let fallbackUrl: string;
-    if (fileOrBase64 instanceof File || fileOrBase64 instanceof Blob) {
-      fallbackUrl = await new Promise<string>((resolve) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result as string);
-        reader.onerror = () =>
-          resolve(
-            isVideo
-              ? "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
-              : "https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&q=80&w=400"
-          );
-        reader.readAsDataURL(fileOrBase64);
-      });
-    } else if (typeof fileOrBase64 === "string" && fileOrBase64.startsWith("data:")) {
-      fallbackUrl = fileOrBase64;
-    } else {
-      fallbackUrl = isVideo
-        ? "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"
-        : "https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&q=80&w=400";
-    }
-
     onProgress?.(100, "Aperçu local généré !");
 
     return {
-      success: true,
-      secure_url: fallbackUrl,
+      success: false,
+      secure_url: "",
       public_id: `local_${Date.now()}`,
       format: isVideo ? "mp4" : "jpg",
       bytes: 0,
@@ -133,9 +110,7 @@ export async function uploadToCloudinary(
       resource_type: isVideo ? "video" : "image",
       createdAt: new Date().toISOString(),
       provider: "fallback",
-      message:
-        error?.message ||
-        "Aperçu local généré. Vérifiez que le preset Cloudinary est bien 'Unsigned'.",
+      message: error?.message || "Le fichier n'a pas été stocké.",
     };
   }
 }
@@ -145,9 +120,15 @@ export async function checkCloudinaryStatus(): Promise<{
   cloudName?: string;
   provider: string;
 }> {
-  return {
-    configured: !!(CLOUD_NAME && UPLOAD_PRESET),
-    cloudName: CLOUD_NAME,
-    provider: "cloudinary",
-  };
+  try {
+    const response = await fetch("/api/upload/config");
+    const data = await response.json();
+    return {
+      configured: Boolean(data.configured),
+      cloudName: data.cloudName,
+      provider: data.provider || "cloudinary",
+    };
+  } catch {
+    return { configured: false, provider: "cloudinary" };
+  }
 }

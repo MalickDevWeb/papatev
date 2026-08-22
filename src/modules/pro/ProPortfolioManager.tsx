@@ -189,7 +189,13 @@ export const ProPortfolioManager: React.FC<ProPortfolioManagerProps> = ({
                 {/* Media */}
                 <div className="relative w-full h-48 bg-slate-900 border-b border-slate-800">
                   {item.mainMediaType === "video" && item.mainMediaUrl ? (
-                    <video src={item.mainMediaUrl} controls className="w-full h-full object-cover" />
+                    <video
+                      src={item.mainMediaUrl}
+                      controls
+                      preload="none"
+                      playsInline
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
                     <img
                       src={item.mainMediaUrl}

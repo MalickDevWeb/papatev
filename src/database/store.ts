@@ -1,8 +1,7 @@
 import { UserDTO, QuoteRequestDTO, BookingDTO, CartItemDTO, OrderDTO, TicketDTO, UserRole, ProfileType, ProfileSubscriptionDTO, UserProfileDataDTO, ProductDTO } from "../shared/contracts/types";
 import { eventBus, EVENTS } from "../shared/events/event-bus";
 import { PROFILES_METADATA, buildDefaultUserProfiles } from "../config/profilesConfig";
-import { authFetch } from "../lib/authFetch";
-// Firestore imports removed
+import { authFetch, getAuthToken, setAuthToken } from "../lib/authFetch";
 
 class Store {
   isLoggedIn: boolean = false;
@@ -26,13 +25,20 @@ class Store {
   cart: CartItemDTO[] = [];
   enrolledCourseIds: string[] = [];
   tickets: TicketDTO[] = [];
+  private quoteDraft: Partial<QuoteRequestDTO> | null = null;
   products: any[] = [];
   courses: any[] = [];
   providers: any[] = [];
 
   constructor() {
-    // 1. Initialiser le chargement depuis Neon DB & Firestore
-    this.initDatabaseSync();
+    // Defer non-critical catalog hydration until after the first browser frame.
+    if (typeof window === "undefined") return;
+
+    if ("requestIdleCallback" in window) {
+      window.requestIdleCallback(() => void this.initDatabaseSync(), { timeout: 1500 });
+    } else {
+      setTimeout(() => void this.initDatabaseSync(), 0);
+    }
   }
 
   private async initDatabaseSync() {
@@ -97,10 +103,7 @@ class Store {
       console.info("Neon fetch initialization fallback");
     }
 
-    // 2. Real-time Firebase Firestore Sync (DISABLED to rely purely on Neon DB)
-    // subscribeQuotesFromFirestore((updatedQuotes) => { ... });
-    // subscribeBookingsFromFirestore((updatedBookings) => { ... });
-    // subscribeOrdersFromFirestore((updatedOrders) => { ... });
+    // Neon is the sole data source; the initial load above is authoritative.
   }
 
   async loginWithPhone(
@@ -111,7 +114,8 @@ class Store {
     pin: string = "1234",
     proStatus?: any,
     trialExpiresAt?: string,
-    proApproved?: boolean
+    proApproved?: boolean,
+    userId?: string
   ) {
     const isPro = role === "PROFESSIONAL" || role === "FORMATEUR" || role === "VENDEUR";
     const initialProStatus = proStatus || (isPro ? "EN_ATTENTE" : undefined);
@@ -119,13 +123,13 @@ class Store {
 
     const safeName = fullName || "Utilisateur SEN AURA";
     const user: UserDTO = {
-      id: `user-${Date.now().toString().slice(-4)}`,
+      id: userId || `user-${Date.now().toString().slice(-4)}`,
       fullName: safeName,
       email: `${safeName.toLowerCase().replace(/\s+/g, ".")}@senauratech.sn`,
       phone: phone.startsWith("+221") ? phone : `+221 ${phone}`,
       role: role || "CLIENT",
       activeProfile: (role as ProfileType) || "CLIENT",
-      profiles: buildDefaultUserProfiles({ id: `user-${Date.now().toString().slice(-4)}`, fullName, role, region }),
+      profiles: buildDefaultUserProfiles({ id: userId, fullName, role, region, proStatus, proApproved }),
       region: region || "Dakar",
       verified: true,
       proStatus: initialProStatus,
@@ -137,9 +141,47 @@ class Store {
     this.currentUser = user;
     this.isLoggedIn = true;
 
+    try {
+      const profilesResponse = await authFetch("/api/profiles");
+      if (profilesResponse.ok) {
+        const profileData = await profilesResponse.json();
+        for (const row of profileData.profiles || []) {
+          const latestSubscription = (row.subscriptions || [])[0];
+          this.currentUser.profiles = {
+            ...(this.currentUser.profiles || {}),
+            [row.profile_type]: {
+              type: row.profile_type,
+              active: row.status === "ACTIVE" && ["ACTIVE", "TRIAL"].includes(latestSubscription?.status),
+              title: row.profile_type,
+              displayName: row.display_name || this.currentUser.fullName,
+              companyOrBoutiqueName: row.company_name || undefined,
+              academyName: row.academy_name || undefined,
+              professionOrCategory: row.profession || undefined,
+              bioOrDescription: row.bio || undefined,
+              region: row.region || this.currentUser.region,
+              address: row.address || undefined,
+              subscription: {
+                profileType: row.profile_type,
+                planId: latestSubscription?.plan_id || "pending",
+                planName: latestSubscription?.plan_name || "En attente",
+                billingCycle: latestSubscription?.billing_cycle || "MONTHLY",
+                priceFCFA: Number(latestSubscription?.price_fcfa || 0),
+                status: latestSubscription?.status || "PENDING_PAYMENT",
+                trialEndsAt: latestSubscription?.trial_ends_at || undefined,
+                expiresAt: latestSubscription?.expires_at || undefined,
+                features: latestSubscription?.features || [],
+                activatedAt: latestSubscription?.created_at || new Date().toISOString(),
+              },
+              createdAt: row.created_at || new Date().toISOString(),
+            },
+          };
+        }
+      }
+    } catch {}
+
     // Sync to Neon PostgreSQL — endpoint returns a JWT token (first login or refresh)
     try {
-      const existingToken = localStorage.getItem("senaura_auth_token");
+      const existingToken = this.getAuthToken();
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (existingToken) headers.Authorization = `Bearer ${existingToken}`;
       authFetch("/api/db/users/sync", {
@@ -151,7 +193,7 @@ class Store {
         .then((data) => {
           // Store the token returned by the server (first login generates a new one)
           if (data?.token && data.token !== existingToken) {
-            localStorage.setItem("senaura_auth_token", data.token);
+            this.setAuthToken(data.token);
           }
         })
         .catch(() => null);
@@ -162,12 +204,11 @@ class Store {
   }
 
   setAuthToken(token: string | null) {
-    if (token) localStorage.setItem("senaura_auth_token", token);
-    else localStorage.removeItem("senaura_auth_token");
+    setAuthToken(token);
   }
 
   getAuthToken(): string | null {
-    try { return localStorage.getItem("senaura_auth_token"); } catch { return null; }
+    return getAuthToken();
   }
 
   logout() {
@@ -184,7 +225,7 @@ class Store {
       verified: false,
       createdAt: new Date().toISOString(),
     };
-    localStorage.removeItem("senaura_auth_token");
+    this.setAuthToken(null);
     eventBus.publish(EVENTS.ROLE_CHANGED, "CLIENT");
     eventBus.publish("PROFILE_SWITCHED", "CLIENT");
   }
@@ -195,9 +236,29 @@ class Store {
   }
 
   // --- MULTI-PROFILE & SUBSCRIPTIONS MANAGEMENT ---
-  switchProfile(profileType: ProfileType) {
+  async switchProfile(profileType: ProfileType): Promise<boolean> {
+    let switchedToken: string | undefined;
+    if (profileType !== "CLIENT" && profileType !== "ADMIN") {
+      const response = await authFetch("/api/profiles");
+      if (!response.ok) return false;
+      const data = await response.json();
+      const serverProfile = (data.profiles || []).find((profile: any) => profile.profile_type === profileType);
+      const hasActiveSubscription = serverProfile?.subscriptions?.some((subscription: any) =>
+        subscription.status === "ACTIVE" || subscription.status === "TRIAL"
+      );
+      if (!serverProfile || serverProfile.status !== "ACTIVE" || !hasActiveSubscription) return false;
+      const switchResponse = await authFetch(`/api/profiles/${serverProfile.id}/switch`, { method: "POST" });
+      if (!switchResponse.ok) return false;
+      const switchData = await switchResponse.json();
+      switchedToken = switchData.token;
+    }
+
     if (!this.currentUser.profiles) {
       this.currentUser.profiles = buildDefaultUserProfiles(this.currentUser);
+    }
+
+    if (profileType !== "CLIENT" && profileType !== "ADMIN" && !this.isProfileActive(profileType)) {
+      return false;
     }
 
     // If profile exists and is active, switch to it
@@ -207,12 +268,14 @@ class Store {
       activeProfile: profileType,
     };
     this.isLoggedIn = true;
+    if (switchedToken) this.setAuthToken(switchedToken);
 
     eventBus.publish(EVENTS.ROLE_CHANGED, profileType);
     eventBus.publish("PROFILE_SWITCHED", profileType);
+    return true;
   }
 
-  activateProfile(
+  async activateProfile(
     profileType: ProfileType,
     profileInfo: {
       displayName?: string;
@@ -231,7 +294,7 @@ class Store {
       paymentMethod?: "WAVE" | "ORANGE_MONEY" | "FREE_MONEY" | "CARD" | "FREE";
       isTrial?: boolean;
     }
-  ) {
+  ): Promise<boolean> {
     if (!this.currentUser.profiles) {
       this.currentUser.profiles = buildDefaultUserProfiles(this.currentUser);
     }
@@ -275,24 +338,52 @@ class Store {
       createdAt: now.toISOString(),
     };
 
+    const response = await authFetch("/api/profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        profile: {
+          id: `profile-${this.currentUser.id}-${profileType}`,
+          profileType,
+          status: "PENDING",
+          displayName: newProfileData.displayName,
+          companyOrBoutiqueName: newProfileData.companyOrBoutiqueName,
+          academyName: newProfileData.academyName,
+          professionOrCategory: newProfileData.professionOrCategory,
+          bioOrDescription: newProfileData.bioOrDescription,
+          region: newProfileData.region,
+          address: newProfileData.address,
+        },
+        subscription: {
+          ...newProfileData.subscription,
+          status: "PENDING_PAYMENT",
+          trialEndsAt: newProfileData.subscription.trialEndsAt,
+          expiresAt: newProfileData.subscription.expiresAt,
+          features: newProfileData.subscription.features,
+        },
+      }),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      throw new Error(error?.error || "Impossible d'enregistrer la demande d'abonnement.");
+    }
+
     const updatedProfiles = {
       ...this.currentUser.profiles,
-      [profileType]: newProfileData,
+      [profileType]: {
+        ...newProfileData,
+        active: false,
+        subscription: { ...newProfileData.subscription, status: "PENDING_PAYMENT" as const },
+      },
     };
 
     this.currentUser = {
       ...this.currentUser,
-      role: profileType as UserRole,
-      activeProfile: profileType,
       profiles: updatedProfiles,
-      proStatus: "ACTIF_ABONNE",
-      proApproved: true,
-      trialExpiresAt: subscriptionDetails.isTrial ? trialEnds.toISOString() : undefined,
     };
 
-    eventBus.publish(EVENTS.ROLE_CHANGED, profileType);
-    eventBus.publish("PROFILE_ACTIVATED", { profileType, profile: newProfileData });
-    eventBus.publish("PROFILE_SWITCHED", profileType);
+    eventBus.publish("PROFILE_REQUESTED", { profileType, profile: updatedProfiles[profileType] });
+    return true;
   }
 
   isProfileActive(profileType: ProfileType): boolean {
@@ -355,24 +446,15 @@ class Store {
 
   // Devis & Projets
   saveQuoteDraft(draft: Partial<QuoteRequestDTO>) {
-    try {
-      localStorage.setItem("senaura_quote_draft", JSON.stringify(draft));
-    } catch {}
+    this.quoteDraft = draft;
   }
 
   getQuoteDraft(): Partial<QuoteRequestDTO> | null {
-    try {
-      const data = localStorage.getItem("senaura_quote_draft");
-      return data ? JSON.parse(data) : null;
-    } catch {
-      return null;
-    }
+    return this.quoteDraft;
   }
 
   clearQuoteDraft() {
-    try {
-      localStorage.removeItem("senaura_quote_draft");
-    } catch {}
+    this.quoteDraft = null;
   }
 
   addQuote(quote: QuoteRequestDTO) {

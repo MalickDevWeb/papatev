@@ -599,7 +599,7 @@ export const CloudinaryDropzone: React.FC<CloudinaryDropzoneProps> = ({
                   <span className="text-xs font-bold mt-2 text-slate-200">Document PDF Attaché</span>
                   <a
                     href={value}
-                    target="_blank"
+                    target="_blank" rel="noopener noreferrer"
                     rel="noreferrer"
                     className="mt-1 text-[10px] text-rose-400 underline font-mono"
                   >

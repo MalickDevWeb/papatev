@@ -30,6 +30,7 @@ import { formatCurrency } from "../../config/constants";
 import CloudinaryDropzone from "../../components/common/CloudinaryDropzone";
 import PublishingProcessModal from "../../components/common/PublishingProcessModal";
 import { authFetch } from "../../lib/authFetch";
+import { store } from "../../database/store";
 
 interface ProPortfolioUploadFormProps {
   onServiceCreated: (service: any) => void;
@@ -250,8 +251,7 @@ export const ProPortfolioUploadForm: React.FC<ProPortfolioUploadFormProps> = ({
     setIsSubmitting(true);
     setErrorMsg("");
 
-    const token = localStorage.getItem("senaura_auth_token");
-    const proId = token ? JSON.parse(atob(token.split(".")[1]).replace(/\\"/g, '"'))?.id : undefined;
+    const proId = editItem?.proId || store.currentUser.id;
 
     const servicePayload: any = {
       proId: proId || editItem?.proId,

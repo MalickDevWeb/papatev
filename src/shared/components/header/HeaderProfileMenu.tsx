@@ -107,9 +107,9 @@ export const HeaderProfileMenu: React.FC<HeaderProfileMenuProps> = ({
                 return (
                   <button
                     key={pType}
-                    onClick={() => {
+                    onClick={async () => {
                       if (isConfigured) {
-                        store.switchProfile(pType);
+                        await store.switchProfile(pType);
                       } else {
                         setActiveTab("dashboard");
                       }
