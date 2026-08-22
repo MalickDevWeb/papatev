@@ -1,17 +1,25 @@
 /**
  * authFetch.ts
- * Wrapper autour de fetch() qui injecte automatiquement le token JWT 
- * dans le header Authorization s'il existe dans le localStorage.
+ * Wrapper autour de fetch() qui injecte le token JWT conservé uniquement en mémoire.
  */
-export async function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  let token = "";
-  if (typeof window !== "undefined") {
-    token = localStorage.getItem("senaura_auth_token") || "";
-  }
+let authToken: string | null = null;
 
+export function setAuthToken(token: string | null) {
+  authToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return authToken;
+}
+
+export async function authFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const timeoutMs = init?.signal ? undefined : 15000;
+  const timeoutController = timeoutMs !== undefined ? new AbortController() : undefined;
+  const timeoutId = timeoutController ? setTimeout(() => timeoutController.abort(), timeoutMs) : undefined;
+  const method = (init?.method || "GET").toUpperCase();
   const defaultHeaders: Record<string, string> = {};
-  if (token) {
-    defaultHeaders["Authorization"] = `Bearer ${token}`;
+  if (authToken) {
+    defaultHeaders["Authorization"] = `Bearer ${authToken}`;
   }
 
   const customHeaders = init?.headers ? new Headers(init.headers) : new Headers();
@@ -26,7 +34,13 @@ export async function authFetch(input: RequestInfo | URL, init?: RequestInit): P
   const finalInit = {
     ...init,
     headers: customHeaders,
+    cache: init?.cache || (method === "GET" ? "no-store" : undefined),
+    signal: init?.signal || timeoutController?.signal,
   };
 
-  return fetch(input, finalInit);
+  try {
+    return await fetch(input, finalInit);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
 }
