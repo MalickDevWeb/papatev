@@ -600,7 +600,6 @@ export const CloudinaryDropzone: React.FC<CloudinaryDropzoneProps> = ({
                   <a
                     href={value}
                     target="_blank" rel="noopener noreferrer"
-                    rel="noreferrer"
                     className="mt-1 text-[10px] text-rose-400 underline font-mono"
                   >
                     Ouvrir le PDF

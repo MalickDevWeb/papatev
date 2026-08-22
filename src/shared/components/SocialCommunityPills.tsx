@@ -256,7 +256,6 @@ export const SocialPillsBar: React.FC<SocialPillsBarProps> = ({ variant = "pills
               key={ch.id}
               href={ch.url}
               target="_blank" rel="noopener noreferrer"
-              rel="noreferrer"
               title={`SEN-AURA-TECH sur ${ch.name} (${ch.handle})`}
               whileHover={{ scale: 1.12, y: -1 }}
               whileTap={{ scale: 0.92 }}
@@ -280,7 +279,6 @@ export const SocialPillsBar: React.FC<SocialPillsBarProps> = ({ variant = "pills
               key={ch.id}
               href={ch.url}
               target="_blank" rel="noopener noreferrer"
-              rel="noreferrer"
               title={`Suivre SEN AURA TECH sur ${ch.name}`}
               whileHover={{ scale: 1.03, y: -2 }}
               whileTap={{ scale: 0.97 }}
@@ -321,7 +319,6 @@ export const SocialPillsBar: React.FC<SocialPillsBarProps> = ({ variant = "pills
               key={ch.id}
               href={ch.url}
               target="_blank" rel="noopener noreferrer"
-              rel="noreferrer"
               title={`Accéder à notre chaîne officielle ${ch.name}`}
               whileHover={{ scale: 1.05, y: -2 }}
               whileTap={{ scale: 0.95 }}
@@ -350,7 +347,6 @@ export const SocialPillsBar: React.FC<SocialPillsBarProps> = ({ variant = "pills
               key={ch.id}
               href={ch.url}
               target="_blank" rel="noopener noreferrer"
-              rel="noreferrer"
               title={`Suivez SEN-AURA-TECH sur ${ch.name} (${ch.handle})`}
               whileHover={{ scale: 1.02, y: -2 }}
               whileTap={{ scale: 0.98 }}
@@ -392,7 +388,6 @@ export const SocialPillsBar: React.FC<SocialPillsBarProps> = ({ variant = "pills
               key={ch.id}
               href={ch.url}
               target="_blank" rel="noopener noreferrer"
-              rel="noreferrer"
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.25, delay: idx * 0.04 }}
@@ -437,7 +432,6 @@ export const SocialPillsBar: React.FC<SocialPillsBarProps> = ({ variant = "pills
                 key={ch.id}
                 href={ch.url}
                 target="_blank" rel="noopener noreferrer"
-                rel="noreferrer"
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.35, delay: idx * 0.06 }}
@@ -488,7 +482,6 @@ export const SocialPillsBar: React.FC<SocialPillsBarProps> = ({ variant = "pills
               key={ch.id}
               href={ch.url}
               target="_blank" rel="noopener noreferrer"
-              rel="noreferrer"
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.35, delay: idx * 0.06 }}

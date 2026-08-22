@@ -101,7 +101,6 @@ export const CommunitySection: React.FC<CommunitySectionProps> = ({ onNavigate }
             <a
               href={whatsappGroupLink}
               target="_blank" rel="noopener noreferrer"
-              rel="noopener noreferrer"
               className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#25D366] hover:bg-[#20bd5a] text-slate-950 font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition-all hover:scale-105"
             >
               <WhatsAppIcon className="w-4 h-4 fill-slate-950" />
@@ -173,7 +172,6 @@ export const CommunitySection: React.FC<CommunitySectionProps> = ({ onNavigate }
             <a
               href="https://wa.me/221705334611"
               target="_blank" rel="noopener noreferrer"
-              rel="noreferrer"
               className="px-4 py-3 rounded-xl bg-emerald-950/40 border border-emerald-700/60 hover:border-emerald-400 text-emerald-300 font-bold text-xs flex items-center gap-2 transition-colors"
             >
               <span>💬 Hotline WhatsApp : +221 70 533 46 11</span>

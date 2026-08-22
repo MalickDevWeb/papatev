@@ -345,7 +345,6 @@ export const OfficialCertificateModal: React.FC<OfficialCertificateModalProps> =
           <a
             href={`https://www.senauratech.com/verify/${id}`}
             target="_blank" rel="noopener noreferrer"
-            rel="noopener noreferrer"
             className="text-xs font-bold text-amber-400 hover:underline flex items-center gap-1 shrink-0"
           >
             Vérifier en ligne <ExternalLink className="w-3 h-3" />

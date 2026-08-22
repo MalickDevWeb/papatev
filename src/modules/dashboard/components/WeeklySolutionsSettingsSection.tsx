@@ -572,7 +572,6 @@ export const WeeklySolutionsSettingsSection: React.FC<WeeklySolutionsSettingsSec
                             <a
                               href={prog.demoUrl}
                               target="_blank" rel="noopener noreferrer"
-                              rel="noreferrer"
                               className="text-sky-400 hover:underline flex items-center gap-1"
                             >
                               Lien démo <ExternalLink className="w-3 h-3" />

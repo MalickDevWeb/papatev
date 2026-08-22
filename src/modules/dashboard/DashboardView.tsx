@@ -707,7 +707,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <a
               href="https://wa.me/221705334611?text=Bonjour%20SuperAdmin%20SEN%20AURA%20TECH%2C%20je%20souhaite%20valider%20mon%20compte%20professionnel."
               target="_blank" rel="noopener noreferrer"
-              rel="noopener noreferrer"
               className="px-4 py-2.5 rounded-xl bg-slate-800 border border-emerald-500/40 hover:bg-slate-700 text-emerald-300 font-bold text-xs flex items-center gap-2"
             >
               <Phone className="w-4 h-4 text-emerald-400" />
@@ -765,7 +764,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <a
               href={`https://wa.me/221705334611?text=Bonjour%20SuperAdmin%2C%20je%20souhaite%20renouveler%20mon%20abonnement%20Pro%20SEN%20AURA%20TECH%20(${encodeURIComponent(store.currentUser.fullName || '')}%20-%20${encodeURIComponent(store.currentUser.phone || '')}).`}
               target="_blank" rel="noopener noreferrer"
-              rel="noopener noreferrer"
               className="flex-1 sm:flex-none px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20"
             >
               <Phone className="w-4 h-4" />
@@ -1297,7 +1295,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               <a
                                 href={`https://wa.me/221705334611?text=${encodeURIComponent(`Bonjour SEN AURA TECH, je vous contacte à propos de mon devis validé ${q.id} (${q.serviceTitle}).`)}`}
                                 target="_blank" rel="noopener noreferrer"
-                                rel="noopener noreferrer"
                                 className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                               >
                                 <Phone className="w-3.5 h-3.5 text-emerald-400" />
@@ -3386,7 +3383,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <a
                               href={`https://wa.me/${(q.userPhone || "221705334611").replace(/\D/g, "")}?text=${encodeURIComponent(`Bonjour ${q.userName}, SEN AURA TECH vous contacte à propos de votre devis ${q.id} (${q.serviceTitle}).`)}`}
                               target="_blank" rel="noopener noreferrer"
-                              rel="noopener noreferrer"
                               className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
                             >
                               <Phone className="w-3.5 h-3.5 text-emerald-400" />
@@ -4576,7 +4572,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <a
                       href={selectedCoursePreview.youtubeUrl}
                       target="_blank" rel="noopener noreferrer"
-                      rel="noopener noreferrer"
                       className="px-3 py-1 rounded-lg bg-red-500/20 text-red-300 hover:bg-red-500/30 text-[11px] font-bold flex items-center gap-1"
                     >
                       <ExternalLink className="w-3 h-3" />
@@ -4605,7 +4600,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <a
                       href={selectedCoursePreview.appUrl}
                       target="_blank" rel="noopener noreferrer"
-                      rel="noopener noreferrer"
                       className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md shadow-sky-500/20"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />

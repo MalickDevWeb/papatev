@@ -565,7 +565,6 @@ export const PartnersEcosystemView: React.FC<PartnersEcosystemViewProps> = ({
                   key={idx}
                   href={grp.link}
                   target="_blank" rel="noopener noreferrer"
-                  rel="noopener noreferrer"
                   className="p-4 rounded-2xl bg-slate-900 border border-slate-800 hover:border-emerald-500/50 transition-all flex items-center justify-between group"
                 >
                   <div className="flex items-center gap-3">

@@ -562,7 +562,6 @@ export const UneSemaineUneSolutionSection: React.FC<UneSemaineUneSolutionSection
                     <a
                       href={selectedSolution.demoUrl}
                       target="_blank" rel="noopener noreferrer"
-                      rel="noreferrer"
                       className="px-3.5 py-2.5 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-sky-400 hover:text-sky-300 font-bold text-xs flex items-center gap-1.5 transition-all border border-slate-700 cursor-pointer"
                     >
                       <Globe className="w-3.5 h-3.5" />

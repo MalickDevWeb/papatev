@@ -235,7 +235,6 @@ export const WhatsAppGroupModal: React.FC<WhatsAppGroupModalProps> = ({ isOpen, 
                   id="btn-join-whatsapp-group"
                   href={groupLink}
                   target="_blank" rel="noopener noreferrer"
-                  rel="noopener noreferrer"
                   className="w-full py-2.5 sm:py-3 px-4 rounded-xl sm:rounded-2xl bg-gradient-to-r from-[#25D366] via-emerald-500 to-[#128C7E] hover:brightness-110 active:scale-[0.99] text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
                 >
                   <WhatsAppIcon className="w-4 h-4 sm:w-5 sm:h-5 fill-slate-950" />
