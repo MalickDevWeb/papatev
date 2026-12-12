@@ -151,8 +151,22 @@ function sanitizeMainDocumentStylesForHtml2Canvas(): () => void {
  * Cleans all cloned DOM elements, style tags, and inline styles before html2canvas renders
  * to guarantee that no unsupported oklch() CSS color functions reach html2canvas.
  */
-export function sanitizeClonedDocForCanvas(clonedDoc: Document) {
+export function sanitizeClonedDocForCanvas(clonedDoc: Document, forceLightTheme = false) {
   try {
+    if (forceLightTheme) {
+      const root = clonedDoc.documentElement;
+      root.setAttribute("data-theme", "light");
+      root.style.setProperty("color-scheme", "light");
+      root.style.setProperty("background", "#ffffff");
+      const body = clonedDoc.body;
+      if (body) {
+        body.setAttribute("data-theme", "light");
+        body.style.setProperty("background", "#ffffff");
+        body.style.setProperty("color", "#0f172a");
+        body.style.setProperty("color-scheme", "light");
+      }
+    }
+
     // 1. Sanitize all <style> blocks
     const styleEls = clonedDoc.querySelectorAll("style");
     styleEls.forEach((s) => {
@@ -341,20 +355,21 @@ export async function downloadElementAsPDF(
     await archivePdfBlob(pdf.output("blob"), options.archive.folder, options.archive.documentType === "quote" ? "invoice" : options.archive.documentType, options.archive.documentId);
   };
 
-  // 1. Primary Strategy: html-to-image (Native SVG foreignObject rendering - 100% Tailwind v4 & oklch compatible)
+  // Capture a light-themed clone so exporting never changes the visible application theme.
   try {
-    const dataUrl = await toPng(element, {
-      quality: 0.98,
-      pixelRatio: 2.0,
+    const canvas = await html2canvas(element, {
+      scale: 2.0,
+      useCORS: true,
+      allowTaint: true,
       backgroundColor: "#ffffff",
-      imagePlaceholder: "data:image/png;base64,iVBORw0KGgoAAAANSU5ErkJggg==",
-      skipFonts: false,
+      logging: false,
+      onclone: (clonedDoc) => {
+        sanitizeClonedDocForCanvas(clonedDoc, true);
+      },
     });
 
-    const imgWidth = pdfWidth;
-    const elemWidth = element.offsetWidth || 800;
-    const elemHeight = element.offsetHeight || 600;
-    const imgHeight = (elemHeight * pdfWidth) / elemWidth;
+    const imgData = canvas.toDataURL("image/png", 1.0);
+    const imgHeight = (canvas.height * pdfWidth) / canvas.width;
 
     const pdf = new jsPDF({
       orientation,
@@ -365,13 +380,13 @@ export async function downloadElementAsPDF(
     let heightLeft = imgHeight;
     let position = 0;
 
-    pdf.addImage(dataUrl, "PNG", 0, position, imgWidth, imgHeight);
+    pdf.addImage(imgData, "PNG", 0, position, pdfWidth, imgHeight);
     heightLeft -= pdfHeight;
 
     while (heightLeft > 0) {
       position = heightLeft - imgHeight;
       pdf.addPage();
-      pdf.addImage(dataUrl, "PNG", 0, position, imgWidth, imgHeight);
+      pdf.addImage(imgData, "PNG", 0, position, pdfWidth, imgHeight);
       heightLeft -= pdfHeight;
     }
 
@@ -391,7 +406,7 @@ export async function downloadElementAsPDF(
         backgroundColor: "#ffffff",
         logging: false,
         onclone: (clonedDoc) => {
-          sanitizeClonedDocForCanvas(clonedDoc);
+          sanitizeClonedDocForCanvas(clonedDoc, true);
         },
       });
 
